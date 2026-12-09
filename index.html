@@ -1,0 +1,300 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SEOmancer // 1-Bit Browser SEO Auditor</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;700&family=Press+Start+2P&family=VT323&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+<div class="scanlines" aria-hidden="true"></div>
+
+<header class="menubar" role="navigation" aria-label="Primary">
+  <div class="menubar-left">
+    <span class="brand-pill">SEOMANCER // WEB</span>
+    <button class="btn btn-sm" onclick="showView('home')">Home</button>
+    <button class="btn btn-sm hidden" id="nav-results" onclick="showView('results')">Results</button>
+    <button class="btn btn-sm" onclick="openHistory()">Grimoire History</button>
+    <button class="btn btn-sm" onclick="openCompare()">Compare Audits</button>
+  </div>
+  <div class="menubar-right">
+    <button class="btn btn-sm" id="sound-toggle" onclick="toggleSound()">[SOUND: ON]</button>
+  </div>
+</header>
+
+<main class="desktop">
+  <!-- 1. HOME WINDOW -->
+  <section id="view-home" class="win" aria-label="Home Window">
+    <div class="win-titlebar">
+      <button class="win-close" aria-label="Reset" onclick="resetHome()">x</button>
+      <span class="win-title">SEOmancer // Browser Summoning Circle</span>
+    </div>
+    <div class="win-body">
+      <div class="ascii-hero">
+<pre class="ascii-art" aria-hidden="true">      /\
+     /  \      *
+    /____\   (   )
+   ( o  o )   \ /
+    \ == /   --*--
+   /|    |\   / \
+  / |____| \
+    |    |   [SEO]
+   _|    |_  [WEB]</pre>
+        <div class="hero-copy">
+          <h1 class="hero-title">SEOMANCER<span class="cursor-blink"></span></h1>
+          <p id="typewriter-intro" style="margin:0 0 8px 0;"></p>
+          <div style="font-size:12px;">
+            MODE:
+            <button class="btn btn-sm active" id="mode-single-btn" onclick="setMode('single')">Single Site</button>
+            <button class="btn btn-sm" id="mode-bulk-btn" onclick="setMode('bulk')">Bulk URL Queue</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Single Mode -->
+      <div id="panel-single">
+        <div class="form-grid">
+          <div>
+            <label class="field-label" for="input-url">Target URL *</label>
+            <input id="input-url" class="input" type="url" placeholder="https://example.com/" value="https://www.kmcthmct.org/" />
+          </div>
+          <div>
+            <label class="field-label" for="input-sitemap">Sitemap URL (Optional)</label>
+            <input id="input-sitemap" class="input" type="url" placeholder="Auto-detect /sitemap.xml or paste URL" />
+          </div>
+          <div>
+            <label class="field-label" for="input-max">Max Pages</label>
+            <select id="input-max" class="select">
+              <option value="1">1 (Single Page)</option>
+              <option value="10">10 Pages</option>
+              <option value="25" selected>25 Pages</option>
+              <option value="50">50 Pages</option>
+            </select>
+          </div>
+        </div>
+      </div>
+
+      <!-- Bulk Mode -->
+      <div id="panel-bulk" class="hidden">
+        <label class="field-label" for="input-bulk">Bulk URLs (one per line, audited sequentially in browser)</label>
+        <textarea id="input-bulk" class="textarea" placeholder="https://example.com/&#10;https://example.org/"></textarea>
+        <div style="width:190px;margin:10px 0;">
+          <label class="field-label" for="bulk-max">Pages Per URL</label>
+          <select id="bulk-max" class="select">
+            <option value="1" selected>1 Page / URL</option>
+            <option value="10">10 Pages / URL</option>
+            <option value="25">25 Pages / URL</option>
+          </select>
+        </div>
+      </div>
+
+      <!-- CORS Relay Config (100% browser-only) -->
+      <div class="proxy-row">
+        <div>
+          <label class="field-label" for="cors-mode" style="margin:0;">Browser Fetch Mode</label>
+          <div style="font-size:11px;">Runs 100% in-browser (no backend)</div>
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+          <select id="cors-mode" class="select" style="width:auto;min-width:220px;">
+            <option value="auto" selected>Auto (Direct + Public CORS Proxy)</option>
+            <option value="direct">Direct Fetch Only (CORS sites)</option>
+            <option value="custom">Custom CORS Proxy Prefix</option>
+          </select>
+          <input id="custom-proxy" class="input hidden" style="flex:1;min-width:220px;" placeholder="https://your-proxy.example/?url=" />
+        </div>
+      </div>
+
+      <div class="actions-row">
+        <button class="btn btn-primary" id="cast-btn" onclick="handleCastClick()">Cast Audit</button>
+        <button class="btn" onclick="loadMockReport()">Summon Demo Scroll</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- 2. LOADING WINDOW -->
+  <section id="view-loading" class="win hidden" aria-label="Loading Window">
+    <div class="win-titlebar">
+      <button class="win-close" aria-label="Cancel" onclick="cancelAudit()">x</button>
+      <span class="win-title">Consulting the Oracle...</span>
+    </div>
+    <div class="win-body">
+      <div class="oracle-box">
+        <pre id="oracle-anim" class="ascii-art" style="display:inline-block;margin-bottom:8px;">
+   . * .
+  (  O  )
+   ` * '
+        </pre>
+        <div id="loading-phase" style="font-family:var(--font-pixel);font-size:12px;">CONSULTING THE ORACLE...</div>
+        <div id="loading-bar" class="block-bar">[░░░░░░░░░░░░░░░░░░░░] 0%</div>
+        <div id="bulk-queue-status" style="font-size:12px;font-weight:700;"></div>
+      </div>
+      <div id="loading-logs" class="log-terminal" aria-live="polite"></div>
+      <div style="margin-top:10px;">
+        <button class="btn btn-sm" onclick="cancelAudit()">Abort Spell</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- 3. RESULTS DASHBOARD -->
+  <section id="view-results" class="win hidden" aria-label="Results Dashboard">
+    <div class="win-titlebar">
+      <button class="win-close" aria-label="Close" onclick="showView('home')">x</button>
+      <span class="win-title" id="results-wintitle">SEOmancer // Audit Scroll</span>
+    </div>
+    <div class="win-body">
+      <div id="bulk-switcher" class="tabs-bar hidden"></div>
+
+      <div class="score-header">
+        <div class="mana-card">
+          <div class="mana-inner">
+            <div style="font-family:var(--font-pixel);font-size:10px;">MANA SCORE</div>
+            <div class="mana-num" id="res-mana">--</div>
+            <div id="res-mana-bar" style="font-weight:700;font-size:12px;"></div>
+            <div id="res-target" style="font-size:11px;margin-top:6px;word-break:break-all;"></div>
+          </div>
+        </div>
+        <div class="cat-grid" id="res-categories"></div>
+      </div>
+
+      <div class="stats-strip">
+        <span id="stat-curses">Curses found: 0</span>
+        <span id="stat-warns">Warnings: 0</span>
+        <span id="stat-pass">Passed: 0</span>
+        <span id="stat-pages">Pages crawled: 0</span>
+        <span id="stat-time">Time: 0s</span>
+      </div>
+
+      <div class="tabs-bar" role="tablist">
+        <button class="btn btn-sm active" data-cat="ALL" onclick="setCatTab('ALL', this)">All Checks</button>
+        <button class="btn btn-sm" data-cat="Technical" onclick="setCatTab('Technical', this)">Technical</button>
+        <button class="btn btn-sm" data-cat="On-Page" onclick="setCatTab('On-Page', this)">On-Page</button>
+        <button class="btn btn-sm" data-cat="Content" onclick="setCatTab('Content', this)">Content</button>
+        <button class="btn btn-sm" data-cat="Links" onclick="setCatTab('Links', this)">Links</button>
+        <button class="btn btn-sm" data-cat="Performance" onclick="setCatTab('Performance', this)">Performance</button>
+        <button class="btn btn-sm" data-cat="SPELLBOOK" onclick="setCatTab('SPELLBOOK', this)">Spell Book (Fixes)</button>
+        <button class="btn btn-sm" data-cat="PAGES" onclick="setCatTab('PAGES', this)">Pages & Keywords</button>
+      </div>
+
+      <div class="filter-bar">
+        <div class="filter-group">
+          <span style="font-weight:700;font-size:12px;">SEVERITY:</span>
+          <button class="btn btn-sm active" data-sev="ALL" onclick="setSevFilter('ALL', this)">ALL</button>
+          <button class="btn btn-sm" data-sev="FAIL" onclick="setSevFilter('FAIL', this)">[X] FAIL</button>
+          <button class="btn btn-sm" data-sev="WARN" onclick="setSevFilter('WARN', this)">[!] WARN</button>
+          <button class="btn btn-sm" data-sev="PASS" onclick="setSevFilter('PASS', this)">[✓] PASS</button>
+        </div>
+        <div class="filter-group">
+          <input id="search-issues" class="input" style="padding:5px 8px;width:210px;font-size:12px;" placeholder="Filter checks..." oninput="renderTable()" />
+          <button class="btn btn-sm" onclick="exportCSV()">CSV</button>
+          <button class="btn btn-sm" onclick="exportMarkdown()">MD</button>
+          <button class="btn btn-sm" onclick="exportPDF()">PDF</button>
+        </div>
+      </div>
+
+      <div id="issues-container" class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th onclick="sortTable('status')">Status ↕</th>
+              <th onclick="sortTable('category')">Category ↕</th>
+              <th onclick="sortTable('name')">Check ↕</th>
+              <th onclick="sortTable('affected')">Affected ↕</th>
+              <th>Oracle Summary</th>
+            </tr>
+          </thead>
+          <tbody id="issues-tbody"></tbody>
+        </table>
+      </div>
+
+      <div id="spellbook-container" class="hidden"></div>
+      <div id="pages-container" class="hidden"></div>
+
+      <!-- 4. ISSUE DETAIL PANEL -->
+      <div id="issue-detail" class="detail-panel hidden" role="region" aria-label="Issue Detail">
+        <div class="win-titlebar">
+          <button class="win-close" aria-label="Close Detail" onclick="closeDetail()">x</button>
+          <span class="win-title" id="detail-title">Spell Inspection</span>
+        </div>
+        <div class="win-body">
+          <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
+            <strong id="detail-name" style="font-size:15px;"></strong>
+            <span id="detail-badge" class="badge"></span>
+          </div>
+          <div class="detail-grid">
+            <div class="detail-box">
+              <div class="field-label">What's Wrong</div>
+              <div id="detail-what"></div>
+            </div>
+            <div class="detail-box">
+              <div class="field-label">Why It Matters</div>
+              <div id="detail-why"></div>
+            </div>
+            <div class="detail-box">
+              <div class="field-label">Counter-Spell (How to Fix)</div>
+              <div id="detail-fix"></div>
+            </div>
+          </div>
+          <div style="margin-top:12px;">
+            <div class="field-label">Affected URLs / Samples (<span id="detail-count">0</span>)</div>
+            <div id="detail-urls" class="url-list"></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- HISTORY WINDOW -->
+  <section id="view-history" class="win hidden" aria-label="Audit History">
+    <div class="win-titlebar">
+      <button class="win-close" aria-label="Close History" onclick="showView('home')">x</button>
+      <span class="win-title">Grimoire History (Browser localStorage)</span>
+    </div>
+    <div class="win-body">
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Timestamp</th>
+              <th>Target URL</th>
+              <th>Mana</th>
+              <th>Pages</th>
+              <th>Curses</th>
+              <th>Actions</th>
+            </tr>
+          </thead>
+          <tbody id="history-tbody"></tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+
+  <!-- COMPARE TWO AUDITS WINDOW -->
+  <section id="view-compare" class="win hidden" aria-label="Compare Two Audits">
+    <div class="win-titlebar">
+      <button class="win-close" aria-label="Close Compare" onclick="showView('home')">x</button>
+      <span class="win-title">Compare Two Audits</span>
+    </div>
+    <div class="win-body">
+      <div class="form-grid" style="grid-template-columns:1fr 1fr auto;">
+        <div>
+          <label class="field-label" for="cmp-a">Baseline Audit (A)</label>
+          <select id="cmp-a" class="select"></select>
+        </div>
+        <div>
+          <label class="field-label" for="cmp-b">Target Audit (B)</label>
+          <select id="cmp-b" class="select"></select>
+        </div>
+        <div style="display:flex;align-items:flex-end;">
+          <button class="btn btn-primary" onclick="runComparison()">Compare</button>
+        </div>
+      </div>
+      <div id="compare-output"></div>
+    </div>
+  </section>
+</main>
+
+<script type="module" src="app.js"></script>
+</body>
+</html>

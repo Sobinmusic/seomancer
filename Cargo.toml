@@ -1,0 +1,16 @@
+[package]
+name = "seomancer_wasm"
+version = "1.0.0"
+edition = "2021"
+description = "SEOmancer - 100% Browser-side Rust/WASM Technical SEO Engine"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+wasm-bindgen = "0.2.130"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+scraper = "0.20"
+quick-xml = "0.36"
+url = "2"
