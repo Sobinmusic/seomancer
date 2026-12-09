@@ -296,7 +296,7 @@ async function runSingleAuditInBrowser(rawUrl, rawSitemap, maxPages) {
   log(28, 'Sitemap', `Discovered ${sitemapUrls.length} URL(s) from sitemap(s).`);
 
   // 3. BFS Crawl
-  const cap = Math.max(1, Math.min(100, maxPages || 25));
+  const cap = Math.max(1, Math.min(1000, maxPages || 25));
   const enqueued = new Set();
   const frontier = [];
 
@@ -316,7 +316,7 @@ async function runSingleAuditInBrowser(rawUrl, rawSitemap, maxPages) {
   for (const u of sitemapUrls.slice(0, cap)) pushUrl(u);
 
   const crawledPages = [];
-  const batchSize = 4;
+  const batchSize = 6;
 
   while (frontier.length > 0 && crawledPages.length < cap && !abortFlag) {
     const batch = frontier.splice(0, Math.min(batchSize, cap - crawledPages.length));
