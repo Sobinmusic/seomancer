@@ -190,6 +190,20 @@ pub fn parse_sitemap_wasm(xml: &str) -> String {
                     }
                 }
             }
+            Ok(Event::CData(e)) => {
+                if in_loc {
+                    if let Ok(txt) = std::str::from_utf8(e.as_ref()) {
+                        let s = txt.trim().to_string();
+                        if !s.is_empty() {
+                            if in_sitemap {
+                                sub_sitemaps.push(s);
+                            } else if in_url {
+                                urls.push(s);
+                            }
+                        }
+                    }
+                }
+            }
             Ok(Event::Eof) | Err(_) => break,
             _ => {}
         }

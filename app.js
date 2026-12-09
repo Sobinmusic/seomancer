@@ -118,21 +118,34 @@ window.cancelAudit = function () {
   window.showView('home');
 };
 
-// ================= BROWSER FETCH (DIRECT + CORS FALLBACK) =================
-async function browserFetch(targetUrl, timeoutMs = 12000) {
+// ================= BROWSER FETCH (DIRECT + VERCEL RELAY + FALLBACK) =================
+async function browserFetch(targetUrl, timeoutMs = 15000) {
   const mode = document.getElementById('cors-mode').value;
   const customPrefix = document.getElementById('custom-proxy').value.trim();
 
-  const tryFetch = async (fetchUrl) => {
+  const tryFetch = async (fetchUrl, isRelay = false) => {
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), timeoutMs);
     const t0 = performance.now();
     try {
       const resp = await fetch(fetchUrl, { signal: ctrl.signal, redirect: 'follow' });
-      const ttfb = Math.round(performance.now() - t0);
       const text = await resp.text();
+      if (isRelay) {
+        const realStatus = parseInt(resp.headers.get('X-Target-Status') || String(resp.status), 10);
+        const finalUrl = resp.headers.get('X-Final-Url') || targetUrl;
+        const ttfb = parseInt(resp.headers.get('X-TTFB-Ms') || String(Math.round(performance.now() - t0)), 10);
+        return {
+          ok: realStatus >= 200 && realStatus < 400,
+          status: resp.status === 200 ? realStatus : 0,
+          finalUrl,
+          ttfb,
+          text,
+          sizeBytes: new Blob([text]).size
+        };
+      }
+      const ttfb = Math.round(performance.now() - t0);
       return {
-        ok: true,
+        ok: resp.ok,
         status: resp.status,
         finalUrl: resp.url && !fetchUrl.includes('allorigins') && !fetchUrl.includes('corsproxy') && !fetchUrl.includes('codetabs')
           ? resp.url
@@ -154,20 +167,29 @@ async function browserFetch(targetUrl, timeoutMs = 12000) {
     }
   }
 
-  // Try direct fetch first
+  // 1. Try direct fetch first (works for CORS-enabled sites)
   try {
-    return await tryFetch(targetUrl);
+    const direct = await tryFetch(targetUrl);
+    if (direct.status > 0) return direct;
   } catch (directErr) {
     if (mode === 'direct') {
       return { ok: false, status: 0, finalUrl: targetUrl, ttfb: 0, text: '', sizeBytes: 0, error: directErr.message };
     }
   }
 
-  // Fallback to public CORS proxies
+  // 2. Try same-origin Vercel CORS relay (/api/proxy) if hosted on Vercel
+  if (location.protocol === 'http:' || location.protocol === 'https:') {
+    try {
+      const relay = await tryFetch(`/api/proxy?url=${encodeURIComponent(targetUrl)}`, true);
+      if (relay.status > 0) return relay;
+    } catch (_) {}
+  }
+
+  // 3. Fallback to public CORS proxies (skip 401/403/5xx proxy rejections)
   for (const makeProxy of PUBLIC_PROXIES) {
     try {
       const res = await tryFetch(makeProxy(targetUrl));
-      if (res.status > 0) return res;
+      if (res.status >= 200 && res.status < 400) return res;
     } catch (_) {}
   }
 
@@ -273,7 +295,11 @@ async function runSingleAuditInBrowser(rawUrl, rawSitemap, maxPages) {
   } else if (robotsSitemaps.length > 0) {
     smTargets.push(...robotsSitemaps);
   } else {
-    smTargets.push(new URL('/sitemap.xml', baseUrl).toString());
+    smTargets.push(
+      new URL('/sitemap.xml', baseUrl).toString(),
+      new URL('/sitemap_index.xml', baseUrl).toString(),
+      new URL('/sitemap', baseUrl).toString()
+    );
   }
 
   let sitemapFound = false;
