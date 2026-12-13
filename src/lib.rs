@@ -185,6 +185,7 @@ pub struct PageSummary {
 pub struct AuditReport {
     pub id: String,
     pub url: String,
+    pub site_name: String,
     pub sitemap_url: Option<String>,
     pub timestamp: String,
     pub mana_score: u8,
@@ -216,6 +217,7 @@ pub struct CrawledPageData {
     pub meta_desc: String,
     pub first_paragraph: String,
     pub html_lang: String,
+    pub site_name: String,
     pub has_faq: bool,
     pub h1s: Vec<String>,
     pub skipped_headings: bool,
@@ -404,6 +406,9 @@ pub fn analyze_page_wasm(
                 _ => {}
             }
             if prop.starts_with("og:") && !content.is_empty() {
+                if prop == "og:site_name" && page.site_name.is_empty() {
+                    page.site_name = content.clone();
+                }
                 page.og_tags.insert(prop, content);
             }
         }
@@ -597,7 +602,14 @@ pub fn analyze_page_wasm(
             }
             page.json_ld_count += 1;
             match serde_json::from_str::<serde_json::Value>(&raw) {
-                Ok(val) => extract_schema_types(&val, &mut page.schema_types, &mut schema_seen),
+                Ok(val) => {
+                    if page.site_name.is_empty() {
+                        if let Some(name) = extract_org_name(&val) {
+                            page.site_name = name;
+                        }
+                    }
+                    extract_schema_types(&val, &mut page.schema_types, &mut schema_seen);
+                }
                 Err(e) => page.invalid_json_ld.push(format!("{}: {}", final_url, e)),
             }
         }
@@ -1140,11 +1152,11 @@ pub fn compile_report_wasm(input_json: &str) -> String {
         affected_urls: broken_internal,
     });
 
-    // 17. Broken External Links
+    // 17. Broken External Links (exclude HTTP 999 bot-blocked platforms like LinkedIn)
     let broken_ext: Vec<String> = inp
         .ext_results
         .iter()
-        .filter(|r| r.status == 0 || r.status >= 400)
+        .filter(|r| (r.status == 0 || r.status >= 400) && r.status != 999)
         .map(|r| {
             let sources = link_sources.get(&r.url).cloned().unwrap_or_default();
             broken_links_detail.push(BrokenLinkDetail {
@@ -1390,9 +1402,18 @@ pub fn compile_report_wasm(input_json: &str) -> String {
         })
         .collect();
 
+    let detected_site_name = inp
+        .pages
+        .iter()
+        .find(|p| urls_canonical_equal(&p.final_url, &inp.base_url) && !p.site_name.is_empty())
+        .or_else(|| inp.pages.iter().find(|p| !p.site_name.is_empty()))
+        .map(|p| p.site_name.clone())
+        .unwrap_or_default();
+
     let report = AuditReport {
         id: inp.id,
         url: inp.base_url,
+        site_name: detected_site_name,
         sitemap_url: inp.sitemap_url,
         timestamp: inp.timestamp,
         mana_score,
@@ -1580,6 +1601,38 @@ fn extract_context_snippet(el: &scraper::ElementRef, fallback: &str) -> String {
         }
     }
     fallback.to_string()
+}
+
+fn extract_org_name(val: &serde_json::Value) -> Option<String> {
+    match val {
+        serde_json::Value::Object(map) => {
+            if let Some(t) = map.get("@type").and_then(|v| v.as_str()) {
+                if matches!(t, "Organization" | "LocalBusiness" | "WebSite" | "Corporation") {
+                    if let Some(name) = map.get("name").and_then(|v| v.as_str()) {
+                        let clean = name.trim();
+                        if !clean.is_empty() && clean.chars().count() <= 32 {
+                            return Some(clean.to_string());
+                        }
+                    }
+                }
+            }
+            for (_, v) in map {
+                if let Some(found) = extract_org_name(v) {
+                    return Some(found);
+                }
+            }
+            None
+        }
+        serde_json::Value::Array(arr) => {
+            for item in arr {
+                if let Some(found) = extract_org_name(item) {
+                    return Some(found);
+                }
+            }
+            None
+        }
+        _ => None,
+    }
 }
 
 fn extract_schema_types(val: &serde_json::Value, out: &mut Vec<String>, seen: &mut HashSet<String>) {

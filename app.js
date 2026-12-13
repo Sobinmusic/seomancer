@@ -271,9 +271,13 @@ function canonicalHost(host) {
 function dedupKey(u) {
   try {
     const p = new URL(u);
-    let path = p.pathname.toLowerCase();
+    let path = p.pathname;
+    try { path = decodeURIComponent(path); } catch (_) {}
+    path = path.toLowerCase();
     if (path.length > 1 && path.endsWith('/')) path = path.slice(0, -1);
-    return `${canonicalHost(p.hostname)}|${path}|${p.search.toLowerCase()}`;
+    let search = p.search;
+    try { search = decodeURIComponent(search); } catch (_) {}
+    return `${canonicalHost(p.hostname)}|${path}|${search.toLowerCase()}`;
   } catch (_) {
     return u.toLowerCase();
   }
@@ -615,6 +619,7 @@ window.loadMockReport = function () {
   const mock = {
     id: 'demo_scroll',
     url: 'https://demo-arcane-shop.example/',
+    site_name: 'Arcane Shop',
     sitemap_url: 'https://demo-arcane-shop.example/sitemap.xml',
     timestamp: 'DEMO SCROLL (MOCK DATA)',
     mana_score: 74,
@@ -1083,6 +1088,24 @@ function downloadBlob(blob, filename) {
   URL.revokeObjectURL(url);
 }
 
+function exportFileBase(report) {
+  let raw = (report.site_name || '').trim();
+  if (!raw || raw.length > 32) {
+    try {
+      const host = new URL(report.url).hostname.toLowerCase().replace(/^www\./, '');
+      const parts = host.split('.');
+      raw = parts.length > 1 ? parts.slice(0, -1).join('_') : host;
+    } catch (_) {
+      raw = report.id || 'seomancer';
+    }
+  }
+  const slug = raw
+    .replace(/[^a-zA-Z0-9]+/g, '_')
+    .replace(/^_+|_+$/g, '')
+    .slice(0, 48);
+  return `${slug || 'website'}_seo_audit`;
+}
+
 window.exportExcel = async function () {
   if (!currentReport) return;
   if (!window.ExcelJS) {
@@ -1094,7 +1117,7 @@ window.exportExcel = async function () {
   const out = await wb.xlsx.writeBuffer();
   downloadBlob(
     new Blob([out], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }),
-    `seomancer_${currentReport.id}.xlsx`
+    `${exportFileBase(currentReport)}.xlsx`
   );
 };
 
@@ -1103,7 +1126,7 @@ window.exportCSV = async function () {
   if (!wasmReady) await init();
   beep(700, 0.07);
   const csv = export_csv_wasm(JSON.stringify(currentReport));
-  downloadBlob(new Blob([csv], { type: 'text/csv;charset=utf-8' }), `seomancer_${currentReport.id}.csv`);
+  downloadBlob(new Blob([csv], { type: 'text/csv;charset=utf-8' }), `${exportFileBase(currentReport)}.csv`);
 };
 
 window.exportMarkdown = async function () {
@@ -1111,7 +1134,7 @@ window.exportMarkdown = async function () {
   if (!wasmReady) await init();
   beep(700, 0.07);
   const md = export_markdown_wasm(JSON.stringify(currentReport));
-  downloadBlob(new Blob([md], { type: 'text/markdown;charset=utf-8' }), `seomancer_${currentReport.id}.md`);
+  downloadBlob(new Blob([md], { type: 'text/markdown;charset=utf-8' }), `${exportFileBase(currentReport)}.md`);
 };
 
 window.exportPDF = async function () {
@@ -1119,7 +1142,7 @@ window.exportPDF = async function () {
   if (!wasmReady) await init();
   beep(700, 0.07);
   const bytes = export_pdf_wasm(JSON.stringify(currentReport));
-  downloadBlob(new Blob([bytes], { type: 'application/pdf' }), `seomancer_${currentReport.id}.pdf`);
+  downloadBlob(new Blob([bytes], { type: 'application/pdf' }), `${exportFileBase(currentReport)}.pdf`);
 };
 
 // ================= HISTORY & COMPARE (localStorage, Quota-Safe) =================
