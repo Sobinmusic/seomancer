@@ -1,7 +1,7 @@
 /* tslint:disable */
 /* eslint-disable */
 
-export function analyze_page_wasm(url: string, final_url: string, status: number, ttfb_ms: number, size_bytes: number, html: string, base_host: string): string;
+export function analyze_page_wasm(url: string, final_url: string, status: number, ttfb_ms: number, size_bytes: number, html: string, base_host: string, x_robots_tag: string, redirect_chain_json: string, click_depth: number): string;
 
 export function compile_report_wasm(input_json: string): string;
 
@@ -17,7 +17,7 @@ export type InitInput = RequestInfo | URL | Response | BufferSource | WebAssembl
 
 export interface InitOutput {
     readonly memory: WebAssembly.Memory;
-    readonly analyze_page_wasm: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number) => [number, number];
+    readonly analyze_page_wasm: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number, n: number, o: number, p: number) => [number, number];
     readonly compile_report_wasm: (a: number, b: number) => [number, number];
     readonly export_csv_wasm: (a: number, b: number) => [number, number];
     readonly export_markdown_wasm: (a: number, b: number) => [number, number];

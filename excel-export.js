@@ -26,7 +26,7 @@ function asLink(url) {
 }
 
 function addStyledSheet(wb, name, columns, rows, linkColIndices = new Set()) {
-  const ws = wb.addWorksheet(name, {
+  const ws = wb.addWorksheet(name.slice(0, 31), {
     views: [{ state: 'frozen', ySplit: 1 }]
   });
 
@@ -52,7 +52,7 @@ function addStyledSheet(wb, name, columns, rows, linkColIndices = new Set()) {
       return safeStr(val);
     });
     const row = ws.addRow(formatted);
-    row.eachCell({ includeEmpty: true }, (cell, colNumber) => {
+    row.eachCell({ includeEmpty: true }, (cell) => {
       const val = cell.value;
       const isLink = val && typeof val === 'object' && val.hyperlink;
       cell.font = isLink ? LINK_FONT : BODY_FONT;
@@ -74,7 +74,8 @@ function recommendTitle(p, brandHint) {
   if (p.status !== 200) return '';
   const existing = (p.title || '').trim();
   const len = existing.length;
-  const needsFix = !existing || len < 30 || len > 60 || p.title_duplicate;
+  const px = p.title_px || 0;
+  const needsFix = !existing || len < 30 || len > 60 || px > 580 || p.title_duplicate;
   if (!needsFix) return '';
 
   let base = (p.h1s && p.h1s[0]) ? p.h1s[0].trim() : existing;
@@ -99,19 +100,24 @@ function recommendTitle(p, brandHint) {
 function titleComment(p) {
   if (p.status !== 200) return `Non-200 (HTTP ${p.status})`;
   const len = p.title_len ?? (p.title || '').length;
+  const px = p.title_px || 0;
   const issues = [];
   if (!p.title) issues.push('Missing Meta Title');
-  else if (len < 30) issues.push(`Too Short (${len} chars; aim for 30-60)`);
-  else if (len > 60) issues.push(`Too Long (${len} chars; trim to <=60)`);
+  else {
+    if (len < 30) issues.push(`Too Short (${len} chars)`);
+    else if (len > 60) issues.push(`Too Long (${len} chars)`);
+    if (px > 580) issues.push(`Exceeds ~580px (~${px}px)`);
+  }
   if (p.title_duplicate) issues.push('Duplicate Title');
-  return issues.length ? issues.join(' | ') : `OK (${len} chars)`;
+  return issues.length ? issues.join(' | ') : `OK (${len} chars, ~${px}px)`;
 }
 
 function recommendDesc(p) {
   if (p.status !== 200) return '';
   const existing = (p.meta_desc || '').trim();
   const len = existing.length;
-  const needsFix = !existing || len < 70 || len > 160 || p.desc_duplicate;
+  const px = p.meta_desc_px || 0;
+  const needsFix = !existing || len < 70 || len > 160 || px > 920 || p.desc_duplicate;
   if (!needsFix) return '';
 
   let base = existing || (p.first_paragraph || '').trim() || ((p.h1s && p.h1s[0]) ? p.h1s[0].trim() : '');
@@ -126,12 +132,16 @@ function recommendDesc(p) {
 function descComment(p) {
   if (p.status !== 200) return `Non-200 (HTTP ${p.status})`;
   const len = p.meta_desc_len ?? (p.meta_desc || '').length;
+  const px = p.meta_desc_px || 0;
   const issues = [];
   if (!p.meta_desc) issues.push('Missing Meta Description');
-  else if (len < 70) issues.push(`Too Short (${len} chars; aim for 70-160)`);
-  else if (len > 160) issues.push(`Too Long (${len} chars; trim to <=160)`);
+  else {
+    if (len < 70) issues.push(`Too Short (${len} chars)`);
+    else if (len > 160) issues.push(`Too Long (${len} chars)`);
+    if (px > 920) issues.push(`Exceeds ~920px (~${px}px)`);
+  }
   if (p.desc_duplicate) issues.push('Duplicate Description');
-  return issues.length ? issues.join(' | ') : `OK (${len} chars)`;
+  return issues.length ? issues.join(' | ') : `OK (${len} chars, ~${px}px)`;
 }
 
 export async function buildWorkbook(report, ExcelJS) {
@@ -141,55 +151,74 @@ export async function buildWorkbook(report, ExcelJS) {
 
   const pages = Array.isArray(report.pages) ? report.pages : [];
   const okPages = pages.filter((p) => p.status === 200);
-  let brandHint = '';
-  try {
-    brandHint = new URL(report.url).hostname.replace(/^www\./, '').split('.')[0];
-    brandHint = brandHint.charAt(0).toUpperCase() + brandHint.slice(1);
-  } catch (_) {}
+  const hasGsc = Boolean(report.gsc_merged || pages.some((p) => p.gsc_impressions !== undefined));
+  let brandHint = (report.site_name || '').trim();
+  if (!brandHint) {
+    try {
+      brandHint = new URL(report.url).hostname.replace(/^www\./, '').split('.')[0];
+      brandHint = brandHint.charAt(0).toUpperCase() + brandHint.slice(1);
+    } catch (_) {}
+  }
 
-  // 1. Meta Title (Reference Sheet 1)
+  // 1. Meta Title
+  const titleCols = [
+    { header: 'Page URL', width: 52 },
+    { header: 'Meta Title (Existing)', width: 52 },
+    { header: 'Meta Title (Recommended)', width: 52 },
+    { header: 'Length (Chars)', width: 15 },
+    { header: 'Pixel Width (~px)', width: 16 },
+    { header: 'Comments', width: 38 }
+  ];
+  if (hasGsc) {
+    titleCols.push(
+      { header: 'GSC Clicks', width: 13 },
+      { header: 'GSC Impressions', width: 16 },
+      { header: 'GSC CTR', width: 12 },
+      { header: 'GSC Position', width: 13 }
+    );
+  }
   addStyledSheet(
     wb,
     'Meta Title',
-    [
-      { header: 'Page URL', width: 52 },
-      { header: 'Meta Title (Existing)', width: 52 },
-      { header: 'Meta Title (Recommended)', width: 52 },
-      { header: 'Length (Chars)', width: 15 },
-      { header: 'Comments', width: 36 }
-    ],
-    pages.map((p) => [
-      p.url,
-      p.title || '',
-      recommendTitle(p, brandHint),
-      p.title_len ?? (p.title || '').length,
-      titleComment(p)
-    ]),
+    titleCols,
+    pages.map((p) => {
+      const base = [p.url, p.title || '', recommendTitle(p, brandHint), p.title_len ?? (p.title || '').length, p.title_px || 0, titleComment(p)];
+      if (hasGsc) base.push(p.gsc_clicks ?? '', p.gsc_impressions ?? '', p.gsc_ctr ?? '', p.gsc_position ?? '');
+      return base;
+    }),
     new Set([0])
   );
 
-  // 2. Meta Description (Reference Sheet 2)
+  // 2. Meta Description
+  const descCols = [
+    { header: 'Page URL', width: 52 },
+    { header: 'Meta Description (Existing)', width: 62 },
+    { header: 'Meta Description (Recommended)', width: 62 },
+    { header: 'Length (Chars)', width: 15 },
+    { header: 'Pixel Width (~px)', width: 16 },
+    { header: 'Comments', width: 38 }
+  ];
+  if (hasGsc) {
+    descCols.push(
+      { header: 'GSC Clicks', width: 13 },
+      { header: 'GSC Impressions', width: 16 },
+      { header: 'GSC CTR', width: 12 },
+      { header: 'GSC Position', width: 13 }
+    );
+  }
   addStyledSheet(
     wb,
     'Meta Description',
-    [
-      { header: 'Page URL', width: 52 },
-      { header: 'Meta Description (Existing)', width: 62 },
-      { header: 'Meta Description (Recommended)', width: 62 },
-      { header: 'Length (Chars)', width: 15 },
-      { header: 'Comments', width: 38 }
-    ],
-    pages.map((p) => [
-      p.url,
-      p.meta_desc || '',
-      recommendDesc(p),
-      p.meta_desc_len ?? (p.meta_desc || '').length,
-      descComment(p)
-    ]),
+    descCols,
+    pages.map((p) => {
+      const base = [p.url, p.meta_desc || '', recommendDesc(p), p.meta_desc_len ?? (p.meta_desc || '').length, p.meta_desc_px || 0, descComment(p)];
+      if (hasGsc) base.push(p.gsc_clicks ?? '', p.gsc_impressions ?? '', p.gsc_ctr ?? '', p.gsc_position ?? '');
+      return base;
+    }),
     new Set([0])
   );
 
-  // 3. H Tags (Reference Sheet 3)
+  // 3. H Tags
   addStyledSheet(
     wb,
     'H Tags',
@@ -211,7 +240,7 @@ export async function buildWorkbook(report, ExcelJS) {
     new Set([0])
   );
 
-  // 4. FAQ (Reference Sheet 4)
+  // 4. FAQ
   const noFaqPages = okPages.filter((p) => !p.has_faq);
   addStyledSheet(
     wb,
@@ -224,7 +253,7 @@ export async function buildWorkbook(report, ExcelJS) {
     new Set([0])
   );
 
-  // 5. Slim content (Reference Sheet 5)
+  // 5. Slim content
   const slimPages = okPages
     .filter((p) => (p.word_count || 0) < 1000)
     .sort((a, b) => (a.word_count || 0) - (b.word_count || 0));
@@ -234,17 +263,19 @@ export async function buildWorkbook(report, ExcelJS) {
     [
       { header: 'Page url', width: 60 },
       { header: 'No.of words to be added', width: 24 },
-      { header: 'Existing Word Count', width: 20 }
+      { header: 'Existing Word Count', width: 20 },
+      { header: 'Readability (Flesch)', width: 20 }
     ],
     slimPages.map((p) => {
       const wc = p.word_count || 0;
       const toAdd = Math.max(100, Math.ceil((1000 - wc) / 100) * 100);
-      return [p.url, toAdd, wc];
+      const readStr = p.readability_score ? `${p.readability_score} (${p.readability_grade})` : '';
+      return [p.url, toAdd, wc, readStr];
     }),
     new Set([0])
   );
 
-  // 6. Interlinks (Reference Sheet 6)
+  // 6. Interlinks (Existing contextual links)
   const interlinkRows = [];
   for (const p of okPages) {
     for (const link of p.interlinks || []) {
@@ -266,7 +297,28 @@ export async function buildWorkbook(report, ExcelJS) {
     new Set([0, 2])
   );
 
-  // 7. BrokenLinks (Reference Sheet 7)
+  // 7. Interlink Opportunities (Unlinked mentions)
+  addStyledSheet(
+    wb,
+    'Interlink Opportunities',
+    [
+      { header: 'Source Page url', width: 48 },
+      { header: 'Unlinked Keyword Found', width: 32 },
+      { header: 'Suggested Target Page', width: 48 },
+      { header: 'Target H1 / Title', width: 36 },
+      { header: 'Context Snippet', width: 68 }
+    ],
+    (report.interlink_opportunities || []).map((op) => [
+      op.source_url,
+      op.keyword,
+      op.target_url,
+      op.target_title,
+      op.snippet
+    ]),
+    new Set([0, 2])
+  );
+
+  // 8. BrokenLinks
   const brokenRows = [];
   if (Array.isArray(report.broken_links) && report.broken_links.length) {
     for (const b of report.broken_links) {
@@ -284,11 +336,6 @@ export async function buildWorkbook(report, ExcelJS) {
         brokenRows.push([p.requested_url || p.url, report.url || '', '', `HTTP ${p.status}`, 'Internal']);
       }
     }
-    for (const r of report.ext_results || []) {
-      if (r.status === 0 || r.status >= 400) {
-        brokenRows.push([r.url, '', '', `HTTP ${r.status}`, 'External']);
-      }
-    }
   }
   addStyledSheet(
     wb,
@@ -304,27 +351,34 @@ export async function buildWorkbook(report, ExcelJS) {
     new Set([0, 1])
   );
 
-  // 8. GSC-404-pages (Reference Sheet 8)
+  // 9. GSC-404-pages
   const error404Pages = pages.filter((p) => p.status === 404 || p.status === 410 || p.status === 0 || p.status >= 400);
   const brokenLookup = new Map((report.broken_links || []).map((b) => [b.url, b.found_on || []]));
+  const gsc404Rows = error404Pages.map((p) => {
+    const targetUrl = p.requested_url || p.url;
+    const foundOn = (brokenLookup.get(targetUrl) || []).join('\n');
+    return [targetUrl, report.url || '', `Crawled HTTP ${p.status}`, foundOn];
+  });
+  const seen404 = new Set(gsc404Rows.map((r) => r[0]));
+  for (const gUrl of report.gsc_404_urls || []) {
+    if (!seen404.has(gUrl)) {
+      gsc404Rows.push([gUrl, report.url || '', 'GSC 404 Import', '']);
+    }
+  }
   addStyledSheet(
     wb,
     'GSC-404-pages',
     [
       { header: '404 Pages', width: 56 },
       { header: 'Redirect To', width: 46 },
-      { header: 'HTTP Status', width: 14 },
+      { header: 'Source / Status', width: 18 },
       { header: 'Linked From', width: 54 }
     ],
-    error404Pages.map((p) => {
-      const targetUrl = p.requested_url || p.url;
-      const foundOn = (brokenLookup.get(targetUrl) || []).join('\n');
-      return [targetUrl, report.url || '', p.status, foundOn];
-    }),
+    gsc404Rows,
     new Set([0, 1])
   );
 
-  // 9. Images on Page (Reference Sheet 9)
+  // 10. Images on Page
   const sortedImgPages = [...okPages].sort((a, b) => (a.total_imgs || 0) - (b.total_imgs || 0));
   addStyledSheet(
     wb,
@@ -339,7 +393,7 @@ export async function buildWorkbook(report, ExcelJS) {
     new Set([0])
   );
 
-  // 10. Image Alt tag (Reference Sheet 10 - one row per image)
+  // 11. Image Alt tag
   const imgAltRows = [];
   for (const p of okPages) {
     for (const img of p.images || []) {
@@ -361,7 +415,97 @@ export async function buildWorkbook(report, ExcelJS) {
     new Set([0, 1])
   );
 
-  // 11. Canonical Tag
+  // 12. Redirects & Chains
+  const redirPages = pages.filter((p) => p.redirected || (p.redirect_hops || 0) > 0);
+  addStyledSheet(
+    wb,
+    'Redirects & Chains',
+    [
+      { header: 'Requested URL', width: 52 },
+      { header: 'Hops', width: 10 },
+      { header: 'Final Status', width: 14 },
+      { header: 'Final URL', width: 52 },
+      { header: 'Redirect Chain', width: 68 }
+    ],
+    redirPages.map((p) => [
+      p.requested_url || p.url,
+      p.redirect_hops || (p.redirected ? 1 : 0),
+      p.status,
+      p.url,
+      (p.redirect_chain || []).join(' -> ') || `${p.requested_url} -> ${p.url}`
+    ]),
+    new Set([0, 3])
+  );
+
+  // 13. Sitemap Audit (Orphans, Missing from Sitemap, Dirty Sitemap)
+  addStyledSheet(
+    wb,
+    'Sitemap Audit',
+    [
+      { header: 'Page URL', width: 56 },
+      { header: 'Issue Type', width: 32 },
+      { header: 'HTTP Status', width: 14 },
+      { header: 'Internal Inlinks', width: 16 },
+      { header: 'In Sitemap?', width: 13 },
+      { header: 'Details', width: 48 }
+    ],
+    (report.sitemap_audit || []).map((s) => [
+      s.url,
+      s.issue_type,
+      s.status,
+      s.inlinks ?? 0,
+      s.in_sitemap ? 'Yes' : 'No',
+      s.details
+    ]),
+    new Set([0])
+  );
+
+  // 14. Cannibalization & Near-Dup
+  addStyledSheet(
+    wb,
+    'Cannibalization & Near-Dup',
+    [
+      { header: 'Issue Type', width: 24 },
+      { header: 'Overlap / Similarity', width: 32 },
+      { header: 'Page A', width: 46 },
+      { header: 'Title A', width: 38 },
+      { header: 'Page B', width: 46 },
+      { header: 'Title B', width: 38 }
+    ],
+    (report.cannibalization || []).map((c) => [
+      c.kind,
+      c.topic_or_similarity,
+      c.page_a,
+      c.title_a,
+      c.page_b,
+      c.title_b
+    ]),
+    new Set([2, 4])
+  );
+
+  // 15. Hreflang
+  const hlRows = (report.hreflang_issues || []).map((h) => [h.url, h.lang, h.target_url, h.issue]);
+  if (hlRows.length === 0) {
+    for (const p of okPages) {
+      for (const hl of p.hreflangs || []) {
+        hlRows.push([p.url, hl.lang, hl.href, 'OK']);
+      }
+    }
+  }
+  addStyledSheet(
+    wb,
+    'Hreflang',
+    [
+      { header: 'Page URL', width: 50 },
+      { header: 'Hreflang', width: 14 },
+      { header: 'Target URL', width: 50 },
+      { header: 'Issue / Status', width: 42 }
+    ],
+    hlRows,
+    new Set([0, 2])
+  );
+
+  // 16. Canonical Tag
   addStyledSheet(
     wb,
     'Canonical Tag',
@@ -387,57 +531,71 @@ export async function buildWorkbook(report, ExcelJS) {
     new Set([0, 1])
   );
 
-  // 12. Schema & Social
+  // 17. Schema & Social
   addStyledSheet(
     wb,
     'Schema & Social',
     [
       { header: 'Page URL', width: 48 },
       { header: 'JSON-LD Blocks', width: 16 },
-      { header: 'Schema Types (@type)', width: 30 },
-      { header: 'Schema Errors', width: 44 },
-      { header: 'og:title', width: 34 },
-      { header: 'og:description', width: 40 },
-      { header: 'og:image', width: 40 },
-      { header: 'twitter:card', width: 20 }
+      { header: 'Schema Types (@type)', width: 28 },
+      { header: 'Schema Syntax Errors', width: 40 },
+      { header: 'Missing Schema Fields', width: 38 },
+      { header: 'og:title', width: 32 },
+      { header: 'og:description', width: 38 },
+      { header: 'og:image', width: 38 },
+      { header: 'twitter:card', width: 18 }
     ],
     pages.map((p) => [
       p.url,
       p.json_ld_count || 0,
       (p.schema_types || []).join(', ') || '(none)',
       (p.invalid_json_ld || []).join('\n'),
+      (p.schema_warnings || []).join('\n'),
       p.og_title || '',
       p.og_description || '',
       p.og_image || '',
       p.twitter_card || ''
     ]),
-    new Set([0, 6])
+    new Set([0, 7])
   );
 
-  // 13. Technical & Speed
+  // 18. Technical & Speed
   addStyledSheet(
     wb,
     'Technical & Speed',
     [
-      { header: 'Page URL', width: 50 },
-      { header: 'HTTP Status', width: 13 },
+      { header: 'Page URL', width: 48 },
+      { header: 'HTTP Status', width: 12 },
+      { header: 'Click Depth', width: 12 },
+      { header: 'Internal Inlinks', width: 15 },
       { header: 'Indexable?', width: 14 },
-      { header: 'Meta Robots', width: 22 },
-      { header: 'Viewport Tag', width: 38 },
-      { header: 'Viewport OK?', width: 14 },
-      { header: 'HTML Lang', width: 13 },
-      { header: 'TTFB (ms)', width: 13 },
-      { header: 'HTML Size (KB)', width: 16 },
+      { header: 'Robots Blocked?', width: 15 },
+      { header: 'Meta Robots', width: 20 },
+      { header: 'X-Robots-Tag', width: 20 },
+      { header: 'Viewport OK?', width: 13 },
+      { header: 'HTML Lang', width: 12 },
+      { header: 'SPA Shell?', width: 12 },
+      { header: 'Mixed Content', width: 24 },
+      { header: 'Readability', width: 18 },
+      { header: 'TTFB (ms)', width: 12 },
+      { header: 'HTML Size (KB)', width: 15 },
       { header: 'Render-Blocking', width: 16 }
     ],
     pages.map((p) => [
       p.url,
       p.status,
+      p.click_depth === 99 ? 'Sitemap-only' : (p.click_depth ?? 0),
+      p.inlinks_count ?? 0,
       p.indexable ? 'Indexable' : 'Non-Indexable',
+      p.blocked_by_robots ? 'BLOCKED' : 'No',
       p.meta_robots || '(none)',
-      p.viewport || '(missing)',
+      p.x_robots_tag || '(none)',
       p.viewport_ok ? 'Yes' : 'No',
       p.html_lang || '(missing)',
+      p.is_spa_shell ? 'Yes' : 'No',
+      (p.mixed_content_urls || []).join('\n') || 'None',
+      p.readability_score ? `${p.readability_score} (${p.readability_grade})` : '',
       p.ttfb_ms || 0,
       Number((p.size_kb || 0).toFixed(1)),
       p.render_blocking || 0
@@ -445,8 +603,9 @@ export async function buildWorkbook(report, ExcelJS) {
     new Set([0])
   );
 
-  // 14. Summary & Checks
+  // 19. Summary & Checks
   const summaryRows = [
+    ['Website / Business', report.site_name || report.url || '', '', '', ''],
     ['Target URL', report.url || '', '', '', ''],
     ['Timestamp', report.timestamp || '', '', '', ''],
     ['Pages Crawled', report.pages_crawled ?? pages.length, '', '', ''],
@@ -465,10 +624,10 @@ export async function buildWorkbook(report, ExcelJS) {
     'Summary',
     [
       { header: 'Metric / Status', width: 22 },
-      { header: 'Value / Category', width: 18 },
-      { header: 'Check Name', width: 38 },
+      { header: 'Value / Category', width: 24 },
+      { header: 'Check Name', width: 42 },
       { header: 'Affected', width: 12 },
-      { header: 'Summary', width: 64 }
+      { header: 'Summary', width: 66 }
     ],
     summaryRows
   );

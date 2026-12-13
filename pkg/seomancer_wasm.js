@@ -8,16 +8,20 @@
  * @param {number} size_bytes
  * @param {string} html
  * @param {string} base_host
+ * @param {string} x_robots_tag
+ * @param {string} redirect_chain_json
+ * @param {number} click_depth
  * @returns {string}
  */
-export function analyze_page_wasm(url, final_url, status, ttfb_ms, size_bytes, html, base_host) {
-    let deferred8_0;
-    let deferred8_1;
+export function analyze_page_wasm(url, final_url, status, ttfb_ms, size_bytes, html, base_host, x_robots_tag, redirect_chain_json, click_depth) {
+    let deferred11_0;
+    let deferred11_1;
     try {
-        const val5 = +status;
-        const val6 = +ttfb_ms;
-        const val7 = +size_bytes;
-        let ptr0, len0, ptr1, len1, ptr2, len2, ptr3, len3;
+        const val7 = +status;
+        const val8 = +ttfb_ms;
+        const val9 = +size_bytes;
+        const val10 = +click_depth;
+        let ptr0, len0, ptr1, len1, ptr2, len2, ptr3, len3, ptr4, len4, ptr5, len5;
         try {
             ptr0 = passStringToWasm0(url, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
             len0 = WASM_VECTOR_LEN;
@@ -27,19 +31,25 @@ export function analyze_page_wasm(url, final_url, status, ttfb_ms, size_bytes, h
             len2 = WASM_VECTOR_LEN;
             ptr3 = passStringToWasm0(base_host, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
             len3 = WASM_VECTOR_LEN;
+            ptr4 = passStringToWasm0(x_robots_tag, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+            len4 = WASM_VECTOR_LEN;
+            ptr5 = passStringToWasm0(redirect_chain_json, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+            len5 = WASM_VECTOR_LEN;
         } catch (e) {
+            if (ptr5) { wasm.__wbindgen_free(ptr5, len5 * 1, 1); }
+            if (ptr4) { wasm.__wbindgen_free(ptr4, len4 * 1, 1); }
             if (ptr3) { wasm.__wbindgen_free(ptr3, len3 * 1, 1); }
             if (ptr2) { wasm.__wbindgen_free(ptr2, len2 * 1, 1); }
             if (ptr1) { wasm.__wbindgen_free(ptr1, len1 * 1, 1); }
             if (ptr0) { wasm.__wbindgen_free(ptr0, len0 * 1, 1); }
             throw e;
         }
-        const ret = wasm.analyze_page_wasm(ptr0, len0, ptr1, len1, val5, val6, val7, ptr2, len2, ptr3, len3);
-        deferred8_0 = ret[0];
-        deferred8_1 = ret[1];
+        const ret = wasm.analyze_page_wasm(ptr0, len0, ptr1, len1, val7, val8, val9, ptr2, len2, ptr3, len3, ptr4, len4, ptr5, len5, val10);
+        deferred11_0 = ret[0];
+        deferred11_1 = ret[1];
         return getStringFromWasm0(ret[0], ret[1]);
     } finally {
-        wasm.__wbindgen_free(deferred8_0, deferred8_1, 1);
+        wasm.__wbindgen_free(deferred11_0, deferred11_1, 1);
     }
 }
 

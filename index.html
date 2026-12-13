@@ -119,6 +119,11 @@
       <div class="actions-row">
         <button class="btn btn-primary" id="cast-btn" onclick="handleCastClick()">Cast Audit</button>
         <button class="btn" onclick="loadMockReport()">Summon Demo Scroll</button>
+        <label class="btn" style="display:inline-flex;align-items:center;gap:6px;">
+          <span>+ GSC CSV (Optional)</span>
+          <input id="gsc-file-home" type="file" accept=".csv" class="hidden" onchange="handleGscUpload(event)" />
+        </label>
+        <span id="gsc-status-home" style="font-size:11px;font-weight:700;"></span>
       </div>
     </div>
   </section>
@@ -201,6 +206,10 @@
         </div>
         <div class="filter-group">
           <input id="search-issues" class="input" style="padding:5px 8px;width:200px;font-size:12px;" placeholder="Filter checks..." oninput="renderTable()" />
+          <label class="btn btn-sm" title="Merge Google Search Console Pages.csv or 404 CSV">
+            + GSC CSV
+            <input id="gsc-file-res" type="file" accept=".csv" class="hidden" onchange="handleGscUpload(event)" />
+          </label>
           <button class="btn btn-sm btn-primary" onclick="exportExcel()" title="Download multi-sheet Excel workbook (.xlsx)">XLSX (EXCEL)</button>
           <button class="btn btn-sm" onclick="exportCSV()">CSV</button>
           <button class="btn btn-sm" onclick="exportMarkdown()">MD</button>

@@ -16,10 +16,12 @@ struct PageSelectors {
     img: Selector,
     anchor: Selector,
     render_blocking: Selector,
+    mixed_assets: Selector,
     json_ld: Selector,
     body: Selector,
     paragraph: Selector,
     faq_marker: Selector,
+    spa_root: Selector,
 }
 
 fn selectors() -> &'static PageSelectors {
@@ -33,10 +35,12 @@ fn selectors() -> &'static PageSelectors {
         img: Selector::parse("img").unwrap(),
         anchor: Selector::parse("a[href]").unwrap(),
         render_blocking: Selector::parse("head link[rel='stylesheet'], head script[src]").unwrap(),
+        mixed_assets: Selector::parse("img[src], script[src], link[rel='stylesheet'][href]").unwrap(),
         json_ld: Selector::parse("script[type='application/ld+json']").unwrap(),
         body: Selector::parse("body").unwrap(),
         paragraph: Selector::parse("p").unwrap(),
         faq_marker: Selector::parse("details > summary, [id*='faq' i], [class*='faq' i]").unwrap(),
+        spa_root: Selector::parse("#root, #__next, #app, [ng-app]").unwrap(),
     })
 }
 
@@ -117,6 +121,22 @@ pub struct InterlinkInfo {
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
+pub struct HreflangEntry {
+    pub lang: String,
+    pub href: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct HreflangIssue {
+    pub url: String,
+    pub lang: String,
+    pub target_url: String,
+    pub issue: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
 pub struct BrokenLinkDetail {
     pub url: String,
     pub status: u16,
@@ -127,27 +147,70 @@ pub struct BrokenLinkDetail {
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
+pub struct SitemapDiffItem {
+    pub url: String,
+    pub issue_type: String,
+    pub status: u16,
+    pub inlinks: usize,
+    pub in_sitemap: bool,
+    pub details: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct InterlinkOpportunity {
+    pub source_url: String,
+    pub keyword: String,
+    pub target_url: String,
+    pub target_title: String,
+    pub snippet: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CannibalizationIssue {
+    pub kind: String,
+    pub topic_or_similarity: String,
+    pub page_a: String,
+    pub title_a: String,
+    pub page_b: String,
+    pub title_b: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
 pub struct PageSummary {
     pub url: String,
     pub requested_url: String,
     pub redirected: bool,
+    pub redirect_hops: usize,
+    pub redirect_chain: Vec<String>,
+    pub click_depth: i32,
+    pub inlinks_count: usize,
     pub status: u16,
     pub title: String,
     pub title_len: usize,
+    pub title_px: usize,
     pub title_duplicate: bool,
     pub meta_desc: String,
     pub meta_desc_len: usize,
+    pub meta_desc_px: usize,
     pub desc_duplicate: bool,
     pub first_paragraph: String,
     pub canonicals: Vec<String>,
     pub canonical_status: String,
     pub meta_robots: String,
+    pub x_robots_tag: String,
+    pub blocked_by_robots: bool,
     pub indexable: bool,
     pub viewport: String,
     pub viewport_ok: bool,
     pub html_lang: String,
     pub https: bool,
     pub has_faq: bool,
+    pub is_spa_shell: bool,
+    pub mixed_content_urls: Vec<String>,
+    pub hreflangs: Vec<HreflangEntry>,
     pub h1s: Vec<String>,
     pub heading_counts: [usize; 6],
     pub heading_hierarchy: Vec<String>,
@@ -166,6 +229,7 @@ pub struct PageSummary {
     pub interlinks: Vec<InterlinkInfo>,
     pub json_ld_count: usize,
     pub schema_types: Vec<String>,
+    pub schema_warnings: Vec<String>,
     pub invalid_json_ld_count: usize,
     pub invalid_json_ld: Vec<String>,
     pub og_title: String,
@@ -173,6 +237,8 @@ pub struct PageSummary {
     pub og_image: String,
     pub twitter_card: String,
     pub word_count: usize,
+    pub readability_score: f32,
+    pub readability_grade: String,
     pub duplicate_body: bool,
     pub body_hash: String,
     pub ttfb_ms: u32,
@@ -203,6 +269,10 @@ pub struct AuditReport {
     pub img_results: Vec<ResourceCheck>,
     pub sm_results: Vec<ResourceCheck>,
     pub broken_links: Vec<BrokenLinkDetail>,
+    pub sitemap_audit: Vec<SitemapDiffItem>,
+    pub hreflang_issues: Vec<HreflangIssue>,
+    pub interlink_opportunities: Vec<InterlinkOpportunity>,
+    pub cannibalization: Vec<CannibalizationIssue>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -213,12 +283,21 @@ pub struct CrawledPageData {
     pub status: u16,
     pub ttfb_ms: u32,
     pub size_kb: f32,
+    pub x_robots_tag: String,
+    pub redirect_hops: usize,
+    pub redirect_chain: Vec<String>,
+    pub click_depth: i32,
     pub title: String,
+    pub title_px: usize,
     pub meta_desc: String,
+    pub meta_desc_px: usize,
     pub first_paragraph: String,
     pub html_lang: String,
     pub site_name: String,
     pub has_faq: bool,
+    pub is_spa_shell: bool,
+    pub mixed_content_urls: Vec<String>,
+    pub hreflangs: Vec<HreflangEntry>,
     pub h1s: Vec<String>,
     pub skipped_headings: bool,
     pub heading_counts: [usize; 6],
@@ -231,6 +310,7 @@ pub struct CrawledPageData {
     pub twitter_card: Option<String>,
     pub json_ld_count: usize,
     pub schema_types: Vec<String>,
+    pub schema_warnings: Vec<String>,
     pub invalid_json_ld: Vec<String>,
     pub total_imgs: usize,
     pub missing_alt_imgs: usize,
@@ -247,8 +327,12 @@ pub struct CrawledPageData {
     pub nofollow_internal: usize,
     pub render_blocking: usize,
     pub word_count: usize,
+    pub readability_score: f32,
+    pub readability_grade: String,
+    pub sentences: Vec<String>,
     pub body_text_lower: String,
     pub body_hash: String,
+    pub body_simhash: u64,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -259,7 +343,8 @@ pub struct ResourceCheck {
     pub content_length: Option<u64>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
 pub struct CompileInput {
     pub id: String,
     pub base_url: String,
@@ -269,8 +354,10 @@ pub struct CompileInput {
     pub robots_ok: bool,
     pub robots_has_sitemap: bool,
     pub robots_disallows: usize,
+    pub robots_txt: String,
     pub sitemap_found: bool,
     pub sitemap_urls_count: usize,
+    pub sitemap_urls: Vec<String>,
     pub pages: Vec<CrawledPageData>,
     pub ext_results: Vec<ResourceCheck>,
     pub img_results: Vec<ResourceCheck>,
@@ -352,13 +439,23 @@ pub fn analyze_page_wasm(
     size_bytes: usize,
     html: &str,
     base_host: &str,
+    x_robots_tag: &str,
+    redirect_chain_json: &str,
+    click_depth: i32,
 ) -> String {
+    let redirect_chain: Vec<String> = serde_json::from_str(redirect_chain_json).unwrap_or_default();
+    let redirect_hops = redirect_chain.len().saturating_sub(1);
+
     let mut page = CrawledPageData {
         url: url.to_string(),
         final_url: final_url.to_string(),
         status,
         ttfb_ms,
         size_kb: size_bytes as f32 / 1024.0,
+        x_robots_tag: x_robots_tag.trim().to_string(),
+        redirect_hops,
+        redirect_chain,
+        click_depth,
         body_hash: String::from("0"),
         ..Default::default()
     };
@@ -377,6 +474,7 @@ pub fn analyze_page_wasm(
         if let Some(el) = doc.select(&sels.title).next() {
             let raw = el.text().collect::<Vec<_>>().join(" ");
             page.title = raw.split_whitespace().collect::<Vec<_>>().join(" ");
+            page.title_px = estimate_pixel_width(&page.title, 19);
         }
 
         for el in doc.select(&sels.meta) {
@@ -387,6 +485,7 @@ pub fn analyze_page_wasm(
                 "description" => {
                     if page.meta_desc.is_empty() {
                         page.meta_desc = content.clone();
+                        page.meta_desc_px = estimate_pixel_width(&page.meta_desc, 14);
                     }
                 }
                 "robots" | "googlebot" => {
@@ -415,7 +514,8 @@ pub fn analyze_page_wasm(
 
         for el in doc.select(&sels.link_rel) {
             let rel = el.value().attr("rel").unwrap_or("").to_lowercase();
-            if rel.split_whitespace().any(|r| r == "canonical") {
+            let rels: Vec<&str> = rel.split_whitespace().collect();
+            if rels.contains(&"canonical") {
                 if let Some(href) = el.value().attr("href") {
                     let trimmed = href.trim();
                     if !trimmed.is_empty() {
@@ -428,6 +528,23 @@ pub fn analyze_page_wasm(
                         } else {
                             page.canonicals.push(trimmed.to_string());
                         }
+                    }
+                }
+            }
+            if rels.contains(&"alternate") {
+                if let (Some(hl), Some(href)) = (el.value().attr("hreflang"), el.value().attr("href")) {
+                    let lang_clean = hl.trim().to_string();
+                    let href_clean = href.trim();
+                    if !lang_clean.is_empty() && !href_clean.is_empty() {
+                        let resolved = base
+                            .as_ref()
+                            .and_then(|b| b.join(href_clean).ok())
+                            .map(|u| u.to_string())
+                            .unwrap_or_else(|| href_clean.to_string());
+                        page.hreflangs.push(HreflangEntry {
+                            lang: lang_clean,
+                            href: resolved,
+                        });
                     }
                 }
             }
@@ -529,6 +646,19 @@ pub fn analyze_page_wasm(
             }
         }
 
+        // Mixed content check on HTTPS pages
+        if final_url.starts_with("https://") {
+            let mut mc_seen: HashSet<String> = HashSet::new();
+            for el in doc.select(&sels.mixed_assets) {
+                let raw_attr = el.value().attr("src").or_else(|| el.value().attr("href")).unwrap_or("").trim();
+                if raw_attr.to_lowercase().starts_with("http://") && mc_seen.insert(raw_attr.to_string()) {
+                    if page.mixed_content_urls.len() < 20 {
+                        page.mixed_content_urls.push(raw_attr.to_string());
+                    }
+                }
+            }
+        }
+
         let mut seen_interlinks: HashSet<(String, String)> = HashSet::new();
         for el in doc.select(&sels.anchor) {
             let href = el.value().attr("href").unwrap_or("").trim();
@@ -561,7 +691,6 @@ pub fn analyze_page_wasm(
                         }
                         page.internal_links.push(u_str.clone());
 
-                        // Capture contextual body interlinks (skip header/nav/footer)
                         if !text.is_empty()
                             && text.chars().count() >= 2
                             && page.interlinks.len() < 25
@@ -595,6 +724,7 @@ pub fn analyze_page_wasm(
         }
 
         let mut schema_seen: HashSet<String> = HashSet::new();
+        let mut warn_seen: HashSet<String> = HashSet::new();
         for el in doc.select(&sels.json_ld) {
             let raw = el.text().collect::<Vec<_>>().join("");
             if raw.trim().is_empty() {
@@ -609,6 +739,7 @@ pub fn analyze_page_wasm(
                         }
                     }
                     extract_schema_types(&val, &mut page.schema_types, &mut schema_seen);
+                    validate_schema_fields(&val, &mut page.schema_warnings, &mut warn_seen);
                 }
                 Err(e) => page.invalid_json_ld.push(format!("{}: {}", final_url, e)),
             }
@@ -632,14 +763,19 @@ pub fn analyze_page_wasm(
                 .split_whitespace()
                 .collect::<Vec<_>>()
                 .join(" ");
-            if txt.chars().count() >= 50 {
+            let char_len = txt.chars().count();
+            if char_len >= 50 && page.first_paragraph.is_empty() {
                 page.first_paragraph = truncate(&txt, 220);
-                break;
+            }
+            if char_len >= 30 && page.sentences.len() < 35 {
+                page.sentences.push(truncate(&txt, 280));
             }
         }
 
         if let Some(body_el) = doc.select(&sels.body).next() {
             let mut words = Vec::new();
+            let mut sentence_count = 0usize;
+            let mut total_syllables = 0usize;
             for node in body_el.descendants() {
                 if let Some(txt) = node.value().as_text() {
                     let parent_name = node
@@ -648,9 +784,11 @@ pub fn analyze_page_wasm(
                         .map(|e| e.name())
                         .unwrap_or("");
                     if !matches!(parent_name, "script" | "style" | "noscript" | "svg") {
+                        sentence_count += txt.matches(|c| c == '.' || c == '!' || c == '?').count();
                         for w in txt.split(|c: char| !c.is_alphanumeric()) {
                             let lw = w.to_lowercase();
                             if lw.len() >= 2 {
+                                total_syllables += estimate_syllables(&lw);
                                 words.push(lw);
                             }
                         }
@@ -658,8 +796,29 @@ pub fn analyze_page_wasm(
                 }
             }
             page.word_count = words.len();
+            if page.word_count >= 30 {
+                let sents = sentence_count.max(1) as f32;
+                let w = page.word_count as f32;
+                let syl = total_syllables as f32;
+                let flesch = (206.835 - 1.015 * (w / sents) - 84.6 * (syl / w)).clamp(0.0, 100.0);
+                page.readability_score = (flesch * 10.0).round() / 10.0;
+                page.readability_grade = if flesch >= 70.0 {
+                    "Easy".to_string()
+                } else if flesch >= 50.0 {
+                    "Standard".to_string()
+                } else if flesch >= 30.0 {
+                    "Difficult".to_string()
+                } else {
+                    "Very Complex".to_string()
+                };
+            }
+            page.body_simhash = compute_simhash(&words);
             page.body_text_lower = words.join(" ");
             page.body_hash = format!("{:016x}", simple_hash(&page.body_text_lower));
+        }
+
+        if page.word_count < 100 && doc.select(&sels.spa_root).next().is_some() {
+            page.is_spa_shell = true;
         }
     }
 
@@ -676,10 +835,29 @@ pub fn compile_report_wasm(input_json: &str) -> String {
     let ok_pages: Vec<&CrawledPageData> = inp.pages.iter().filter(|p| p.status == 200).collect();
     let mut checks: Vec<SeoCheck> = Vec::new();
 
-    // Build link source map (target URL -> source pages that link to it)
+    // Parse robots.txt rules
+    let robots_rules = parse_robots_rules(&inp.robots_txt);
+
+    // Build link source map + inbound internal link count + normalized link graph
     let mut link_sources: HashMap<String, Vec<String>> = HashMap::new();
+    let mut inlink_counts: HashMap<String, usize> = HashMap::new();
+    let mut outlink_sets: HashMap<String, HashSet<String>> = HashMap::new();
+
     for p in &ok_pages {
-        for target in p.internal_links.iter().chain(p.external_links.iter()) {
+        let src_norm = norm_url_key(&p.final_url);
+        let mut seen_out: HashSet<String> = HashSet::new();
+        for target in &p.internal_links {
+            let t_norm = norm_url_key(target);
+            if t_norm != src_norm && seen_out.insert(t_norm.clone()) {
+                *inlink_counts.entry(t_norm).or_insert(0) += 1;
+            }
+            let entry = link_sources.entry(target.clone()).or_default();
+            if entry.len() < 8 && !entry.contains(&p.final_url) {
+                entry.push(p.final_url.clone());
+            }
+        }
+        outlink_sets.insert(src_norm, seen_out);
+        for target in &p.external_links {
             let entry = link_sources.entry(target.clone()).or_default();
             if entry.len() < 8 && !entry.contains(&p.final_url) {
                 entry.push(p.final_url.clone());
@@ -710,36 +888,62 @@ pub fn compile_report_wasm(input_json: &str) -> String {
         affected_urls: non_https,
     });
 
-    // 2. robots.txt
+    // 2. Mixed Content
+    let mixed_pages: Vec<String> = ok_pages
+        .iter()
+        .filter(|p| !p.mixed_content_urls.is_empty())
+        .map(|p| format!("{} ({} http:// assets)", p.final_url, p.mixed_content_urls.len()))
+        .collect();
     checks.push(SeoCheck {
-        id: "tech-robots".into(),
-        name: "robots.txt & Sitemap Directive".into(),
+        id: "tech-mixed-content".into(),
+        name: "Mixed Content (HTTP Assets on HTTPS)".into(),
         category: CheckCategory::Technical,
-        status: if inp.robots_ok && inp.robots_has_sitemap {
-            CheckStatus::Pass
-        } else if inp.robots_ok {
-            CheckStatus::Warn
+        status: if mixed_pages.is_empty() { CheckStatus::Pass } else { CheckStatus::Warn },
+        summary: if mixed_pages.is_empty() {
+            "No insecure http:// images, scripts, or stylesheets on HTTPS pages.".into()
         } else {
-            CheckStatus::Fail
+            format!("{} HTTPS page(s) embed insecure http:// assets.", mixed_pages.len())
         },
-        summary: if inp.robots_ok && inp.robots_has_sitemap {
-            format!("Valid /robots.txt found with Sitemap directive ({} disallow rule(s)).", inp.robots_disallows)
-        } else if inp.robots_ok {
-            "/robots.txt exists but lacks a 'Sitemap:' directive.".into()
-        } else {
-            "/robots.txt is missing or returned an invalid HTML response.".into()
-        },
-        why_it_matters: "Search engines rely on robots.txt for crawl directives and sitemap discovery.".into(),
-        recommended_fix: "Serve a plain-text /robots.txt with 'User-agent: *' and 'Sitemap: <url>'.".into(),
-        affected_count: if inp.robots_ok && inp.robots_has_sitemap { 0 } else { 1 },
-        affected_urls: if inp.robots_ok && inp.robots_has_sitemap {
-            vec![]
-        } else {
-            vec![format!("{}/robots.txt", inp.base_url.trim_end_matches('/'))]
-        },
+        why_it_matters: "Browsers block mixed active content and flag insecure pages.".into(),
+        recommended_fix: "Update embedded http:// asset URLs to https://.".into(),
+        affected_count: mixed_pages.len(),
+        affected_urls: mixed_pages,
     });
 
-    // 3. sitemap.xml
+    // 3. robots.txt & blocked pages
+    let blocked_pages: Vec<String> = inp
+        .pages
+        .iter()
+        .filter(|p| is_blocked_by_robots(&p.final_url, &robots_rules))
+        .map(|p| p.final_url.clone())
+        .collect();
+    checks.push(SeoCheck {
+        id: "tech-robots".into(),
+        name: "robots.txt & Crawl Blocking".into(),
+        category: CheckCategory::Technical,
+        status: if !inp.robots_ok || !blocked_pages.is_empty() {
+            if !inp.robots_ok { CheckStatus::Fail } else { CheckStatus::Warn }
+        } else if !inp.robots_has_sitemap {
+            CheckStatus::Warn
+        } else {
+            CheckStatus::Pass
+        },
+        summary: if !inp.robots_ok {
+            "/robots.txt is missing or returned an invalid HTML response.".into()
+        } else if !blocked_pages.is_empty() {
+            format!("{} crawled/sitemap URL(s) match a robots.txt Disallow rule.", blocked_pages.len())
+        } else if !inp.robots_has_sitemap {
+            "/robots.txt exists but lacks a 'Sitemap:' directive.".into()
+        } else {
+            format!("Valid /robots.txt with Sitemap directive ({} rules); 0 crawled URLs blocked.", inp.robots_disallows)
+        },
+        why_it_matters: "Accidental Disallow rules can de-index key pages or block CSS/JS rendering.".into(),
+        recommended_fix: "Review Disallow rules in robots.txt and include 'Sitemap: <url>'.".into(),
+        affected_count: if !inp.robots_ok { 1 } else if !blocked_pages.is_empty() { blocked_pages.len() } else if !inp.robots_has_sitemap { 1 } else { 0 },
+        affected_urls: blocked_pages,
+    });
+
+    // 4. sitemap.xml & Sitemap vs. Crawl Diff (Orphans + Dirty URLs)
     let bad_sm: Vec<String> = inp
         .sm_results
         .iter()
@@ -772,7 +976,135 @@ pub fn compile_report_wasm(input_json: &str) -> String {
         affected_urls: bad_sm,
     });
 
-    // 4. Canonical tags
+    let mut sitemap_set: HashSet<String> = HashSet::new();
+    for u in &inp.sitemap_urls {
+        sitemap_set.insert(norm_url_key(u));
+    }
+    let mut page_by_norm: HashMap<String, &CrawledPageData> = HashMap::new();
+    for p in &inp.pages {
+        page_by_norm.insert(norm_url_key(&p.url), p);
+        page_by_norm.insert(norm_url_key(&p.final_url), p);
+    }
+
+    let mut sitemap_audit: Vec<SitemapDiffItem> = Vec::new();
+    let mut sm_diff_urls: Vec<String> = Vec::new();
+
+    if inp.sitemap_found && !sitemap_set.is_empty() {
+        for sm_url in &inp.sitemap_urls {
+            let k = norm_url_key(sm_url);
+            if let Some(p) = page_by_norm.get(&k) {
+                let inl = inlink_counts.get(&k).copied().unwrap_or(0);
+                let is_noindex = p.meta_robots.to_lowercase().contains("noindex") || p.x_robots_tag.to_lowercase().contains("noindex");
+                let is_canonicalized = p.canonicals.len() == 1 && !urls_canonical_equal(&p.canonicals[0], &p.final_url);
+                if p.status != 200 || p.redirect_hops > 0 {
+                    let msg = format!("Non-200 / Redirect in Sitemap (HTTP {})", p.status);
+                    sm_diff_urls.push(format!("{} — {}", sm_url, msg));
+                    sitemap_audit.push(SitemapDiffItem {
+                        url: sm_url.clone(),
+                        issue_type: "Dirty Sitemap (Non-200 / Redirect)".into(),
+                        status: p.status,
+                        inlinks: inl,
+                        in_sitemap: true,
+                        details: msg,
+                    });
+                } else if is_noindex {
+                    sm_diff_urls.push(format!("{} — Noindex URL in Sitemap", sm_url));
+                    sitemap_audit.push(SitemapDiffItem {
+                        url: sm_url.clone(),
+                        issue_type: "Dirty Sitemap (Noindex)".into(),
+                        status: p.status,
+                        inlinks: inl,
+                        in_sitemap: true,
+                        details: "Marked noindex via meta robots or X-Robots-Tag".into(),
+                    });
+                } else if is_canonicalized {
+                    sm_diff_urls.push(format!("{} — Canonicalized to {}", sm_url, p.canonicals[0]));
+                    sitemap_audit.push(SitemapDiffItem {
+                        url: sm_url.clone(),
+                        issue_type: "Dirty Sitemap (Canonicalized)".into(),
+                        status: p.status,
+                        inlinks: inl,
+                        in_sitemap: true,
+                        details: format!("Canonical points to {}", p.canonicals[0]),
+                    });
+                } else if inl == 0 && !urls_canonical_equal(&p.final_url, &inp.base_url) {
+                    sm_diff_urls.push(format!("{} — Orphan Page (0 internal inlinks)", sm_url));
+                    sitemap_audit.push(SitemapDiffItem {
+                        url: sm_url.clone(),
+                        issue_type: "Orphan Page (0 Inlinks)".into(),
+                        status: p.status,
+                        inlinks: 0,
+                        in_sitemap: true,
+                        details: "Present in sitemap but no crawled page links to it".into(),
+                    });
+                }
+            }
+        }
+        for p in &ok_pages {
+            let k = norm_url_key(&p.final_url);
+            let is_noindex = p.meta_robots.to_lowercase().contains("noindex") || p.x_robots_tag.to_lowercase().contains("noindex");
+            let self_canon = p.canonicals.is_empty() || (p.canonicals.len() == 1 && urls_canonical_equal(&p.canonicals[0], &p.final_url));
+            if !is_noindex && self_canon && !sitemap_set.contains(&k) {
+                let inl = inlink_counts.get(&k).copied().unwrap_or(0);
+                sm_diff_urls.push(format!("{} — Indexable page missing from Sitemap", p.final_url));
+                sitemap_audit.push(SitemapDiffItem {
+                    url: p.final_url.clone(),
+                    issue_type: "Missing from Sitemap".into(),
+                    status: p.status,
+                    inlinks: inl,
+                    in_sitemap: false,
+                    details: "Live indexable page not listed in XML sitemap".into(),
+                });
+            }
+        }
+    }
+    checks.push(SeoCheck {
+        id: "tech-sitemap-diff".into(),
+        name: "Sitemap vs. Crawl Diff (Orphans & Dirty URLs)".into(),
+        category: CheckCategory::Technical,
+        status: if sitemap_audit.is_empty() { CheckStatus::Pass } else { CheckStatus::Warn },
+        summary: if sitemap_audit.is_empty() {
+            "Sitemap aligns cleanly with crawled indexable pages; 0 orphans detected.".into()
+        } else {
+            format!("{} sitemap discrepancy issue(s) (orphan pages, missing URLs, or dirty sitemap entries).", sitemap_audit.len())
+        },
+        why_it_matters: "Orphan pages lack internal PageRank, while noindex/redirecting URLs in sitemaps waste crawl budget.".into(),
+        recommended_fix: "Link orphan pages internally, add missing indexable pages to sitemap.xml, and remove 3xx/4xx/noindex URLs.".into(),
+        affected_count: sitemap_audit.len(),
+        affected_urls: sm_diff_urls,
+    });
+
+    // 5. Redirect Chains & Loops
+    let redirect_pages: Vec<String> = inp
+        .pages
+        .iter()
+        .filter(|p| p.redirect_hops > 0)
+        .map(|p| format!("{} ({} hops -> {})", p.url, p.redirect_hops, p.final_url))
+        .collect();
+    let has_chain = inp.pages.iter().any(|p| p.redirect_hops > 1);
+    checks.push(SeoCheck {
+        id: "tech-redirects".into(),
+        name: "Redirect Chains & Internal Redirects".into(),
+        category: CheckCategory::Technical,
+        status: if has_chain {
+            CheckStatus::Fail
+        } else if !redirect_pages.is_empty() {
+            CheckStatus::Warn
+        } else {
+            CheckStatus::Pass
+        },
+        summary: if redirect_pages.is_empty() {
+            "No redirect chains or internal redirecting URLs encountered.".into()
+        } else {
+            format!("{} crawled URL(s) redirected (including multi-hop chains).", redirect_pages.len())
+        },
+        why_it_matters: "Redirect chains slow down crawling, waste link equity, and increase TTFB.".into(),
+        recommended_fix: "Update internal links to point directly to final canonical URLs and flatten multi-hop redirects to 1 hop.".into(),
+        affected_count: redirect_pages.len(),
+        affected_urls: redirect_pages,
+    });
+
+    // 6. Canonical tags
     let missing_canon: Vec<String> = ok_pages.iter().filter(|p| p.canonicals.is_empty()).map(|p| p.final_url.clone()).collect();
     let multi_canon: Vec<String> = ok_pages.iter().filter(|p| p.canonicals.len() > 1).map(|p| p.final_url.clone()).collect();
     let non_self_canon: Vec<String> = ok_pages
@@ -807,15 +1139,21 @@ pub fn compile_report_wasm(input_json: &str) -> String {
         affected_urls: [missing_canon, multi_canon, non_self_canon].concat(),
     });
 
-    // 5. Meta Robots / Noindex
+    // 7. Indexability (Meta Robots + X-Robots-Tag)
     let noindex_pages: Vec<String> = ok_pages
         .iter()
-        .filter(|p| p.meta_robots.to_lowercase().contains("noindex"))
-        .map(|p| p.final_url.clone())
+        .filter(|p| p.meta_robots.to_lowercase().contains("noindex") || p.x_robots_tag.to_lowercase().contains("noindex"))
+        .map(|p| {
+            if p.x_robots_tag.to_lowercase().contains("noindex") {
+                format!("{} (X-Robots-Tag: {})", p.final_url, p.x_robots_tag)
+            } else {
+                p.final_url.clone()
+            }
+        })
         .collect();
     checks.push(SeoCheck {
         id: "tech-noindex".into(),
-        name: "Indexability (Meta Robots)".into(),
+        name: "Indexability (Meta Robots & X-Robots-Tag)".into(),
         category: CheckCategory::Technical,
         status: if noindex_pages.is_empty() {
             CheckStatus::Pass
@@ -825,17 +1163,17 @@ pub fn compile_report_wasm(input_json: &str) -> String {
             CheckStatus::Warn
         },
         summary: if noindex_pages.is_empty() {
-            "No accidental noindex directives found on crawled pages.".into()
+            "No accidental noindex directives found in Meta Robots or X-Robots-Tag headers.".into()
         } else {
             format!("{} page(s) carry a 'noindex' directive.", noindex_pages.len())
         },
-        why_it_matters: "Pages marked noindex are completely excluded from Google search results.".into(),
+        why_it_matters: "Pages marked noindex in HTML or HTTP headers are excluded from Google search results.".into(),
         recommended_fix: "Remove 'noindex' from any page intended to receive organic search traffic.".into(),
         affected_count: noindex_pages.len(),
         affected_urls: noindex_pages,
     });
 
-    // 6. Mobile Viewport (accurate numeric maximum-scale check)
+    // 8. Mobile Viewport
     let bad_vp: Vec<String> = ok_pages
         .iter()
         .filter(|p| !is_viewport_ok(p.viewport.as_deref()))
@@ -857,7 +1195,7 @@ pub fn compile_report_wasm(input_json: &str) -> String {
         affected_urls: bad_vp,
     });
 
-    // 7. HTML Lang Attribute
+    // 9. HTML Lang & Hreflang International Validation
     let missing_lang: Vec<String> = ok_pages
         .iter()
         .filter(|p| p.html_lang.is_empty())
@@ -879,8 +1217,37 @@ pub fn compile_report_wasm(input_json: &str) -> String {
         affected_urls: missing_lang,
     });
 
-    // 8. Schema / JSON-LD
+    let hreflang_issues = validate_hreflangs(&ok_pages, &page_by_norm);
+    let hl_urls: Vec<String> = hreflang_issues
+        .iter()
+        .map(|h| format!("{} [{} -> {}]: {}", h.url, h.lang, h.target_url, h.issue))
+        .collect();
+    let pages_with_hl = ok_pages.iter().filter(|p| !p.hreflangs.is_empty()).count();
+    checks.push(SeoCheck {
+        id: "tech-hreflang".into(),
+        name: "Hreflang International Tags".into(),
+        category: CheckCategory::Technical,
+        status: if hreflang_issues.is_empty() { CheckStatus::Pass } else { CheckStatus::Warn },
+        summary: if pages_with_hl == 0 {
+            "No hreflang tags declared (single-region or non-localized site).".into()
+        } else if hreflang_issues.is_empty() {
+            format!("All {} page(s) with hreflang tags passed code & return-tag checks.", pages_with_hl)
+        } else {
+            format!("{} hreflang issue(s) across {} localized page(s).", hreflang_issues.len(), pages_with_hl)
+        },
+        why_it_matters: "Broken or non-reciprocal hreflang tags are ignored by Google, causing wrong-country SERP results.".into(),
+        recommended_fix: "Use valid BCP-47 codes (e.g. en-gb, not en-uk), include self-referencing hreflang, and ensure return links match.".into(),
+        affected_count: hreflang_issues.len(),
+        affected_urls: hl_urls,
+    });
+
+    // 10. Schema / JSON-LD (Syntax + Completeness)
     let invalid_schemas: Vec<String> = ok_pages.iter().flat_map(|p| p.invalid_json_ld.clone()).collect();
+    let schema_warn_urls: Vec<String> = ok_pages
+        .iter()
+        .filter(|p| !p.schema_warnings.is_empty())
+        .map(|p| format!("{} ({})", p.final_url, p.schema_warnings.join("; ")))
+        .collect();
     let pages_with_schema = ok_pages.iter().filter(|p| p.json_ld_count > 0).count();
     checks.push(SeoCheck {
         id: "tech-schema".into(),
@@ -888,7 +1255,7 @@ pub fn compile_report_wasm(input_json: &str) -> String {
         category: CheckCategory::Technical,
         status: if !invalid_schemas.is_empty() {
             CheckStatus::Fail
-        } else if pages_with_schema == 0 {
+        } else if pages_with_schema == 0 || !schema_warn_urls.is_empty() {
             CheckStatus::Warn
         } else {
             CheckStatus::Pass
@@ -897,16 +1264,46 @@ pub fn compile_report_wasm(input_json: &str) -> String {
             format!("{} invalid JSON-LD block(s) failed syntax parsing.", invalid_schemas.len())
         } else if pages_with_schema == 0 {
             "No JSON-LD structured data detected on crawled pages.".into()
+        } else if !schema_warn_urls.is_empty() {
+            format!("JSON-LD present on {}/{} pages, but {} page(s) miss recommended schema properties.", pages_with_schema, ok_pages.len(), schema_warn_urls.len())
         } else {
-            format!("Valid JSON-LD structured data detected on {}/{} pages.", pages_with_schema, ok_pages.len())
+            format!("Valid, complete JSON-LD structured data detected on {}/{} pages.", pages_with_schema, ok_pages.len())
         },
-        why_it_matters: "Valid JSON-LD unlocks rich snippets (FAQs, Breadcrumbs, Organization) in SERPs.".into(),
-        recommended_fix: "Add valid Organization, BreadcrumbList, and page-specific JSON-LD schema.".into(),
-        affected_count: if !invalid_schemas.is_empty() { invalid_schemas.len() } else if pages_with_schema == 0 { ok_pages.len() } else { 0 },
-        affected_urls: invalid_schemas,
+        why_it_matters: "Valid and complete JSON-LD unlocks rich snippets (FAQs, Breadcrumbs, Organization, Product) in SERPs.".into(),
+        recommended_fix: "Fix JSON-LD syntax errors and include required properties (headline/author/image/offers/mainEntity).".into(),
+        affected_count: if !invalid_schemas.is_empty() {
+            invalid_schemas.len()
+        } else if pages_with_schema == 0 {
+            ok_pages.len()
+        } else {
+            schema_warn_urls.len()
+        },
+        affected_urls: [invalid_schemas, schema_warn_urls].concat(),
     });
 
-    // 9. Title tags
+    // 11. JS-Rendered SPA Shell Check
+    let spa_pages: Vec<String> = ok_pages
+        .iter()
+        .filter(|p| p.is_spa_shell)
+        .map(|p| format!("{} ({} raw words)", p.final_url, p.word_count))
+        .collect();
+    checks.push(SeoCheck {
+        id: "tech-spa".into(),
+        name: "Client-Side JS Rendering / Empty SPA Shell".into(),
+        category: CheckCategory::Technical,
+        status: if spa_pages.is_empty() { CheckStatus::Pass } else { CheckStatus::Warn },
+        summary: if spa_pages.is_empty() {
+            "Pages deliver server-rendered HTML content without empty JS shells.".into()
+        } else {
+            format!("{} page(s) appear to serve empty client-side JS shells (<100 raw HTML words).", spa_pages.len())
+        },
+        why_it_matters: "Client-side rendered pages delay indexing and risk incomplete rendering by search crawlers.".into(),
+        recommended_fix: "Enable SSR/SSG (e.g. Next.js SSR, Astro, or pre-rendering) so bots see full HTML immediately.".into(),
+        affected_count: spa_pages.len(),
+        affected_urls: spa_pages,
+    });
+
+    // 12. Title tags (char + pixel width + duplicates)
     let mut title_map: HashMap<String, Vec<String>> = HashMap::new();
     let mut bad_titles = Vec::new();
     let mut missing_titles = Vec::new();
@@ -915,8 +1312,8 @@ pub fn compile_report_wasm(input_json: &str) -> String {
             missing_titles.push(p.final_url.clone());
         } else {
             let len = p.title.chars().count();
-            if !(30..=60).contains(&len) {
-                bad_titles.push(format!("{} ({} chars)", p.final_url, len));
+            if !(30..=60).contains(&len) || p.title_px > 580 {
+                bad_titles.push(format!("{} ({} chars, ~{}px)", p.final_url, len, p.title_px));
             }
             title_map.entry(p.title.to_lowercase()).or_default().push(p.final_url.clone());
         }
@@ -933,7 +1330,7 @@ pub fn compile_report_wasm(input_json: &str) -> String {
         .collect();
     checks.push(SeoCheck {
         id: "onpage-title".into(),
-        name: "Title Tags (Presence, Length & Uniqueness)".into(),
+        name: "Title Tags (Presence, Length, Pixel Width & Uniqueness)".into(),
         category: CheckCategory::OnPage,
         status: if !missing_titles.is_empty() {
             CheckStatus::Fail
@@ -942,14 +1339,14 @@ pub fn compile_report_wasm(input_json: &str) -> String {
         } else {
             CheckStatus::Pass
         },
-        summary: format!("{} missing, {} outside 30-60 chars, {} duplicate title(s).", missing_titles.len(), bad_titles.len(), dup_titles.len()),
-        why_it_matters: "The <title> tag is the strongest on-page relevance signal and drives SERP CTR.".into(),
-        recommended_fix: "Write unique, descriptive 30-60 character titles for every page.".into(),
+        summary: format!("{} missing, {} outside 30-60 chars or >580px, {} duplicate title(s).", missing_titles.len(), bad_titles.len(), dup_titles.len()),
+        why_it_matters: "Google truncates titles around ~580px; unique descriptive titles drive SERP CTR.".into(),
+        recommended_fix: "Write unique 30-60 character (<=580px) titles for every page.".into(),
         affected_count: missing_titles.len() + bad_titles.len() + dup_titles.len(),
         affected_urls: [missing_titles, bad_titles, dup_titles].concat(),
     });
 
-    // 10. Meta Description
+    // 13. Meta Description
     let mut desc_map: HashMap<String, Vec<String>> = HashMap::new();
     let mut missing_desc = Vec::new();
     let mut bad_desc = Vec::new();
@@ -958,8 +1355,8 @@ pub fn compile_report_wasm(input_json: &str) -> String {
             missing_desc.push(p.final_url.clone());
         } else {
             let len = p.meta_desc.chars().count();
-            if !(70..=160).contains(&len) {
-                bad_desc.push(format!("{} ({} chars)", p.final_url, len));
+            if !(70..=160).contains(&len) || p.meta_desc_px > 920 {
+                bad_desc.push(format!("{} ({} chars, ~{}px)", p.final_url, len, p.meta_desc_px));
             }
             desc_map.entry(p.meta_desc.to_lowercase()).or_default().push(p.final_url.clone());
         }
@@ -985,14 +1382,14 @@ pub fn compile_report_wasm(input_json: &str) -> String {
         } else {
             CheckStatus::Pass
         },
-        summary: format!("{} missing, {} outside 70-160 chars, {} duplicate(s).", missing_desc.len(), bad_desc.len(), dup_desc.len()),
-        why_it_matters: "Compelling meta descriptions improve organic CTR and SERP snippet control.".into(),
-        recommended_fix: "Add unique 70-160 character meta descriptions summarizing each page.".into(),
+        summary: format!("{} missing, {} outside 70-160 chars or >920px, {} duplicate(s).", missing_desc.len(), bad_desc.len(), dup_desc.len()),
+        why_it_matters: "Compelling meta descriptions under ~920px avoid truncation and boost CTR.".into(),
+        recommended_fix: "Add unique 70-160 character (<=920px) meta descriptions summarizing each page.".into(),
         affected_count: missing_desc.len() + bad_desc.len() + dup_desc.len(),
         affected_urls: [missing_desc, bad_desc, dup_desc].concat(),
     });
 
-    // 11. H1-H6 Hierarchy
+    // 14. H1-H6 Hierarchy
     let missing_h1: Vec<String> = ok_pages.iter().filter(|p| p.h1s.is_empty()).map(|p| p.final_url.clone()).collect();
     let multi_h1: Vec<String> = ok_pages.iter().filter(|p| p.h1s.len() > 1).map(|p| p.final_url.clone()).collect();
     let skipped_h: Vec<String> = ok_pages.iter().filter(|p| p.skipped_headings).map(|p| p.final_url.clone()).collect();
@@ -1014,7 +1411,7 @@ pub fn compile_report_wasm(input_json: &str) -> String {
         affected_urls: [missing_h1, multi_h1, skipped_h].concat(),
     });
 
-    // 12. Image Alt Text
+    // 15. Image Alt Text
     let alt_issues: Vec<String> = ok_pages
         .iter()
         .filter(|p| p.missing_alt_imgs > 0 || p.empty_alt_imgs > 0)
@@ -1038,7 +1435,7 @@ pub fn compile_report_wasm(input_json: &str) -> String {
         affected_urls: alt_issues,
     });
 
-    // 13. Open Graph & Twitter Cards
+    // 16. Open Graph & Twitter Cards
     let social_bad: Vec<String> = ok_pages
         .iter()
         .filter(|p| {
@@ -1065,7 +1462,7 @@ pub fn compile_report_wasm(input_json: &str) -> String {
         affected_urls: social_bad,
     });
 
-    // 14. Word Count / Thin Content
+    // 17. Word Count / Thin Content
     let thin_pages: Vec<String> = ok_pages
         .iter()
         .filter(|p| p.word_count < 300)
@@ -1085,7 +1482,7 @@ pub fn compile_report_wasm(input_json: &str) -> String {
         affected_urls: thin_pages,
     });
 
-    // 15. Duplicate Content
+    // 18. Exact Duplicate Content + Cannibalization / Near-Duplicate Content
     let mut hash_map: HashMap<String, Vec<String>> = HashMap::new();
     for p in &ok_pages {
         if p.word_count >= 50 {
@@ -1118,7 +1515,28 @@ pub fn compile_report_wasm(input_json: &str) -> String {
         affected_urls: dup_body,
     });
 
-    // 16. Broken Internal Links
+    let cannibalization = detect_cannibalization_and_near_dup(&ok_pages);
+    let cann_urls: Vec<String> = cannibalization
+        .iter()
+        .map(|c| format!("[{}] {} <-> {} ({})", c.kind, c.page_a, c.page_b, c.topic_or_similarity))
+        .collect();
+    checks.push(SeoCheck {
+        id: "content-cannibalization".into(),
+        name: "Keyword Cannibalization & Near-Duplicates".into(),
+        category: CheckCategory::Content,
+        status: if cannibalization.is_empty() { CheckStatus::Pass } else { CheckStatus::Warn },
+        summary: if cannibalization.is_empty() {
+            "No near-duplicate content or high-overlap Title/H1 cannibalization pairs detected.".into()
+        } else {
+            format!("{} near-duplicate or keyword cannibalization pair(s) found.", cannibalization.len())
+        },
+        why_it_matters: "Multiple pages targeting the same topic split authority and confuse Google about which URL to rank.".into(),
+        recommended_fix: "Merge overlapping pages with 301 redirects or differentiate their primary target keywords and H1/Title focus.".into(),
+        affected_count: cannibalization.len(),
+        affected_urls: cann_urls,
+    });
+
+    // 19. Broken Internal Links
     let mut broken_links_detail: Vec<BrokenLinkDetail> = Vec::new();
     let broken_internal: Vec<String> = inp
         .pages
@@ -1152,7 +1570,7 @@ pub fn compile_report_wasm(input_json: &str) -> String {
         affected_urls: broken_internal,
     });
 
-    // 17. Broken External Links (exclude HTTP 999 bot-blocked platforms like LinkedIn)
+    // 20. Broken External Links (exclude HTTP 999 bot-blocked platforms like LinkedIn)
     let broken_ext: Vec<String> = inp
         .ext_results
         .iter()
@@ -1185,7 +1603,7 @@ pub fn compile_report_wasm(input_json: &str) -> String {
         affected_urls: broken_ext,
     });
 
-    // 18. Anchor Hygiene
+    // 21. Anchor Hygiene
     let bad_anchors: usize = ok_pages.iter().map(|p| p.hash_links + p.js_links + p.empty_anchors).sum();
     let anchor_urls: Vec<String> = ok_pages
         .iter()
@@ -1208,7 +1626,29 @@ pub fn compile_report_wasm(input_json: &str) -> String {
         affected_urls: anchor_urls,
     });
 
-    // 19. Page Weight & Latency
+    // 22. Deep Click Depth (>3 clicks from homepage)
+    let deep_pages: Vec<String> = ok_pages
+        .iter()
+        .filter(|p| p.click_depth > 3)
+        .map(|p| format!("{} (depth {})", p.final_url, p.click_depth))
+        .collect();
+    checks.push(SeoCheck {
+        id: "links-depth".into(),
+        name: "Crawl Depth (>3 Clicks from Homepage)".into(),
+        category: CheckCategory::Links,
+        status: if deep_pages.is_empty() { CheckStatus::Pass } else { CheckStatus::Warn },
+        summary: if deep_pages.is_empty() {
+            "All crawled pages are reachable within 3 clicks from the homepage.".into()
+        } else {
+            format!("{} page(s) require >3 clicks (or were only discovered via sitemap).", deep_pages.len())
+        },
+        why_it_matters: "Pages buried >3 clicks deep receive less PageRank and are crawled less frequently.".into(),
+        recommended_fix: "Link important deep pages from category hubs, navigation, or related content blocks.".into(),
+        affected_count: deep_pages.len(),
+        affected_urls: deep_pages,
+    });
+
+    // 23. Page Weight & Latency
     let heavy_pages: Vec<String> = ok_pages
         .iter()
         .filter(|p| p.size_kb > 500.0 || p.ttfb_ms > 1500)
@@ -1230,7 +1670,7 @@ pub fn compile_report_wasm(input_json: &str) -> String {
         affected_urls: heavy_pages,
     });
 
-    // 20. Render-blocking CSS/JS
+    // 24. Render-blocking CSS/JS
     let total_blocking: usize = ok_pages.iter().map(|p| p.render_blocking).sum();
     let blocking_urls: Vec<String> = ok_pages
         .iter()
@@ -1253,7 +1693,7 @@ pub fn compile_report_wasm(input_json: &str) -> String {
         affected_urls: blocking_urls,
     });
 
-    // 21. Image Payloads & Broken Images
+    // 25. Image Payloads & Broken Images
     let bad_imgs: Vec<String> = inp
         .img_results
         .iter()
@@ -1288,6 +1728,9 @@ pub fn compile_report_wasm(input_json: &str) -> String {
         affected_count: bad_imgs.len(),
         affected_urls: bad_imgs,
     });
+
+    // Interlink Opportunities
+    let interlink_opportunities = find_interlink_opportunities(&ok_pages, &outlink_sets);
 
     // Category scores + Mana Score
     let cats = [
@@ -1344,30 +1787,46 @@ pub fn compile_report_wasm(input_json: &str) -> String {
                 "Canonicalized (Other URL)".to_string()
             };
             let duplicate_body = p.word_count >= 50 && dup_body_hashes.contains(&p.body_hash);
-            let indexable = p.status == 200 && !p.meta_robots.to_lowercase().contains("noindex");
+            let blocked_by_robots = is_blocked_by_robots(&p.final_url, &robots_rules);
+            let indexable = p.status == 200
+                && !blocked_by_robots
+                && !p.meta_robots.to_lowercase().contains("noindex")
+                && !p.x_robots_tag.to_lowercase().contains("noindex");
             let viewport_ok = is_viewport_ok(p.viewport.as_deref());
+            let inlinks_count = inlink_counts.get(&norm_url_key(&p.final_url)).copied().unwrap_or(0);
 
             PageSummary {
                 url: p.final_url.clone(),
                 requested_url: p.url.clone(),
-                redirected: !urls_canonical_equal(&p.url, &p.final_url),
+                redirected: p.redirect_hops > 0 || !urls_canonical_equal(&p.url, &p.final_url),
+                redirect_hops: p.redirect_hops,
+                redirect_chain: p.redirect_chain.clone(),
+                click_depth: p.click_depth,
+                inlinks_count,
                 status: p.status,
                 title: p.title.clone(),
                 title_len,
+                title_px: p.title_px,
                 title_duplicate,
                 meta_desc: p.meta_desc.clone(),
                 meta_desc_len,
+                meta_desc_px: p.meta_desc_px,
                 desc_duplicate,
                 first_paragraph: p.first_paragraph.clone(),
                 canonicals: p.canonicals.clone(),
                 canonical_status,
                 meta_robots: p.meta_robots.clone(),
+                x_robots_tag: p.x_robots_tag.clone(),
+                blocked_by_robots,
                 indexable,
                 viewport: p.viewport.clone().unwrap_or_default(),
                 viewport_ok,
                 html_lang: p.html_lang.clone(),
                 https: p.final_url.starts_with("https://"),
                 has_faq: p.has_faq,
+                is_spa_shell: p.is_spa_shell,
+                mixed_content_urls: p.mixed_content_urls.clone(),
+                hreflangs: p.hreflangs.clone(),
                 h1s: p.h1s.clone(),
                 heading_counts: p.heading_counts,
                 heading_hierarchy: p.heading_hierarchy.clone(),
@@ -1386,6 +1845,7 @@ pub fn compile_report_wasm(input_json: &str) -> String {
                 interlinks: p.interlinks.clone(),
                 json_ld_count: p.json_ld_count,
                 schema_types: p.schema_types.clone(),
+                schema_warnings: p.schema_warnings.clone(),
                 invalid_json_ld_count: p.invalid_json_ld.len(),
                 invalid_json_ld: p.invalid_json_ld.clone(),
                 og_title: p.og_tags.get("og:title").cloned().unwrap_or_default(),
@@ -1393,6 +1853,8 @@ pub fn compile_report_wasm(input_json: &str) -> String {
                 og_image: p.og_tags.get("og:image").cloned().unwrap_or_default(),
                 twitter_card: p.twitter_card.clone().unwrap_or_default(),
                 word_count: p.word_count,
+                readability_score: p.readability_score,
+                readability_grade: p.readability_grade.clone(),
                 duplicate_body,
                 body_hash: p.body_hash.clone(),
                 ttfb_ms: p.ttfb_ms,
@@ -1431,6 +1893,10 @@ pub fn compile_report_wasm(input_json: &str) -> String {
         img_results: inp.img_results,
         sm_results: inp.sm_results,
         broken_links: broken_links_detail,
+        sitemap_audit,
+        hreflang_issues,
+        interlink_opportunities,
+        cannibalization,
     };
 
     serde_json::to_string(&report).unwrap_or_else(|_| "{}".to_string())
@@ -1549,6 +2015,391 @@ pub fn export_pdf_wasm(report_json: &str) -> Vec<u8> {
         lines.push(String::new());
     }
     build_monospace_pdf(&lines)
+}
+
+// ================= HELPER ANALYZERS =================
+
+fn estimate_pixel_width(s: &str, base_px: usize) -> usize {
+    let mut total: f32 = 0.0;
+    let scale = base_px as f32 / 16.0;
+    for ch in s.chars() {
+        let w = match ch {
+            'i' | 'l' | 'I' | '!' | '|' | '.' | ',' | ':' | ';' | '\'' => 4.2,
+            'j' | 'r' | 't' | 'f' | '(' | ')' | '[' | ']' | '-' | '/' => 5.6,
+            'W' | 'M' | 'm' | 'w' | '@' | '%' => 12.8,
+            c if c.is_ascii_uppercase() => 10.6,
+            ' ' => 4.5,
+            _ => 8.4,
+        };
+        total += w * scale;
+    }
+    total.round() as usize
+}
+
+fn estimate_syllables(word: &str) -> usize {
+    let bytes = word.as_bytes();
+    let mut count = 0usize;
+    let mut prev_vowel = false;
+    let is_v = |b: u8| matches!(b, b'a' | b'e' | b'i' | b'o' | b'u' | b'y');
+    for &b in bytes {
+        let v = is_v(b);
+        if v && !prev_vowel {
+            count += 1;
+        }
+        prev_vowel = v;
+    }
+    if word.ends_with('e') && count > 1 {
+        count -= 1;
+    }
+    count.max(1)
+}
+
+fn compute_simhash(words: &[String]) -> u64 {
+    if words.len() < 3 {
+        return 0;
+    }
+    let mut bits = [0i32; 64];
+    for win in words.windows(3) {
+        let shingle = format!("{} {} {}", win[0], win[1], win[2]);
+        let h = simple_hash(&shingle);
+        for (i, b) in bits.iter_mut().enumerate() {
+            if (h >> i) & 1 == 1 {
+                *b += 1;
+            } else {
+                *b -= 1;
+            }
+        }
+    }
+    let mut out = 0u64;
+    for (i, &b) in bits.iter().enumerate() {
+        if b > 0 {
+            out |= 1u64 << i;
+        }
+    }
+    out
+}
+
+#[derive(Clone)]
+struct RobotsRule {
+    allow: bool,
+    pattern: String,
+}
+
+fn parse_robots_rules(txt: &str) -> Vec<RobotsRule> {
+    let mut rules = Vec::new();
+    let mut active = false;
+    for raw in txt.lines() {
+        let line = raw.split('#').next().unwrap_or("").trim();
+        if line.is_empty() {
+            continue;
+        }
+        let low = line.to_lowercase();
+        if low.starts_with("user-agent:") {
+            let ua = line["user-agent:".len()..].trim().to_lowercase();
+            active = ua == "*" || ua == "googlebot";
+        } else if active && low.starts_with("disallow:") {
+            let pat = line["disallow:".len()..].trim().to_string();
+            if !pat.is_empty() {
+                rules.push(RobotsRule { allow: false, pattern: pat });
+            }
+        } else if active && low.starts_with("allow:") {
+            let pat = line["allow:".len()..].trim().to_string();
+            if !pat.is_empty() {
+                rules.push(RobotsRule { allow: true, pattern: pat });
+            }
+        }
+    }
+    rules
+}
+
+fn is_blocked_by_robots(url_str: &str, rules: &[RobotsRule]) -> bool {
+    if rules.is_empty() {
+        return false;
+    }
+    let Ok(u) = Url::parse(url_str) else { return false; };
+    let mut target = u.path().to_string();
+    if let Some(q) = u.query() {
+        target.push('?');
+        target.push_str(q);
+    }
+    let mut best_len = 0usize;
+    let mut best_allow = true;
+    for r in rules {
+        if robots_pattern_matches(&r.pattern, &target) {
+            let plen = r.pattern.len();
+            if plen > best_len || (plen == best_len && r.allow) {
+                best_len = plen;
+                best_allow = r.allow;
+            }
+        }
+    }
+    !best_allow
+}
+
+fn robots_pattern_matches(pattern: &str, path: &str) -> bool {
+    let must_end = pattern.ends_with('$');
+    let core = if must_end { &pattern[..pattern.len() - 1] } else { pattern };
+    let parts: Vec<&str> = core.split('*').filter(|s| !s.is_empty()).collect();
+    if parts.is_empty() {
+        return true;
+    }
+    let mut pos = 0usize;
+    for (idx, part) in parts.iter().enumerate() {
+        if idx == 0 && !core.starts_with('*') {
+            if !path.starts_with(part) {
+                return false;
+            }
+            pos = part.len();
+        } else if let Some(found) = path[pos..].find(part) {
+            pos += found + part.len();
+        } else {
+            return false;
+        }
+    }
+    if must_end {
+        path.ends_with(parts.last().unwrap())
+    } else {
+        true
+    }
+}
+
+fn validate_hreflangs(ok_pages: &[&CrawledPageData], page_by_norm: &HashMap<String, &CrawledPageData>) -> Vec<HreflangIssue> {
+    let mut issues = Vec::new();
+    for p in ok_pages {
+        if p.hreflangs.is_empty() {
+            continue;
+        }
+        let self_norm = norm_url_key(&p.final_url);
+        let mut has_self = false;
+        for hl in &p.hreflangs {
+            let l_low = hl.lang.to_lowercase();
+            if l_low.contains('_') || l_low == "en-uk" {
+                issues.push(HreflangIssue {
+                    url: p.final_url.clone(),
+                    lang: hl.lang.clone(),
+                    target_url: hl.href.clone(),
+                    issue: if l_low == "en-uk" {
+                        "Invalid region 'en-uk' (use 'en-gb')".into()
+                    } else {
+                        "Use hyphen '-' instead of '_' in hreflang".into()
+                    },
+                });
+            }
+            let target_norm = norm_url_key(&hl.href);
+            if target_norm == self_norm {
+                has_self = true;
+            } else if let Some(target_page) = page_by_norm.get(&target_norm) {
+                let has_return = target_page.hreflangs.iter().any(|back| norm_url_key(&back.href) == self_norm);
+                if !has_return {
+                    issues.push(HreflangIssue {
+                        url: p.final_url.clone(),
+                        lang: hl.lang.clone(),
+                        target_url: hl.href.clone(),
+                        issue: "Missing reciprocal return hreflang tag on target page".into(),
+                    });
+                }
+            }
+        }
+        if !has_self {
+            issues.push(HreflangIssue {
+                url: p.final_url.clone(),
+                lang: "(self)".into(),
+                target_url: p.final_url.clone(),
+                issue: "Missing self-referencing hreflang tag".into(),
+            });
+        }
+    }
+    issues
+}
+
+fn validate_schema_fields(val: &serde_json::Value, out: &mut Vec<String>, seen: &mut HashSet<String>) {
+    match val {
+        serde_json::Value::Object(map) => {
+            if let Some(t) = map.get("@type").and_then(|v| v.as_str()) {
+                let req: &[&str] = match t {
+                    "Organization" => &["name", "url", "logo"],
+                    "LocalBusiness" => &["name", "address"],
+                    "Article" | "BlogPosting" | "NewsArticle" => &["headline", "author", "datePublished"],
+                    "FAQPage" => &["mainEntity"],
+                    "Product" => &["name", "offers"],
+                    "BreadcrumbList" => &["itemListElement"],
+                    _ => &[],
+                };
+                let missing: Vec<&str> = req.iter().copied().filter(|k| !map.contains_key(*k)).collect();
+                if !missing.is_empty() {
+                    let msg = format!("{} missing: {}", t, missing.join(", "));
+                    if seen.insert(msg.clone()) && out.len() < 10 {
+                        out.push(msg);
+                    }
+                }
+            }
+            for (_, v) in map {
+                validate_schema_fields(v, out, seen);
+            }
+        }
+        serde_json::Value::Array(arr) => {
+            for item in arr {
+                validate_schema_fields(item, out, seen);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn detect_cannibalization_and_near_dup(ok_pages: &[&CrawledPageData]) -> Vec<CannibalizationIssue> {
+    let mut out = Vec::new();
+    let stop: HashSet<&'static str> = ["the", "and", "for", "with", "in", "of", "to", "a", "an", "on", "at", "by", "your", "our", "is", "are"].into_iter().collect();
+    let mut sigs: Vec<(HashSet<String>, &CrawledPageData)> = Vec::with_capacity(ok_pages.len());
+
+    for p in ok_pages {
+        let mut tokens = HashSet::new();
+        let h1 = p.h1s.first().map(|s| s.as_str()).unwrap_or("");
+        let combined = format!("{} {}", p.title, h1).to_lowercase();
+        for w in combined.split(|c: char| !c.is_alphanumeric()) {
+            if w.len() >= 3 && !stop.contains(w) {
+                tokens.insert(w.to_string());
+            }
+        }
+        sigs.push((tokens, p));
+    }
+
+    let limit = sigs.len().min(600);
+    for i in 0..limit {
+        for j in (i + 1)..limit {
+            let (ref ta, pa) = sigs[i];
+            let (ref tb, pb) = sigs[j];
+            if urls_canonical_equal(&pa.final_url, &pb.final_url) {
+                continue;
+            }
+            // Near-duplicate check via 64-bit SimHash
+            if pa.word_count >= 80 && pb.word_count >= 80 && pa.body_hash != pb.body_hash && pa.body_simhash != 0 && pb.body_simhash != 0 {
+                let dist = (pa.body_simhash ^ pb.body_simhash).count_ones();
+                if dist <= 4 {
+                    out.push(CannibalizationIssue {
+                        kind: "Near-Duplicate Content".into(),
+                        topic_or_similarity: format!("SimHash distance {}/64", dist),
+                        page_a: pa.final_url.clone(),
+                        title_a: pa.title.clone(),
+                        page_b: pb.final_url.clone(),
+                        title_b: pb.title.clone(),
+                    });
+                    if out.len() >= 250 {
+                        return out;
+                    }
+                    continue;
+                }
+            }
+            // Keyword cannibalization check via Title+H1 Jaccard overlap
+            if ta.len() >= 3 && tb.len() >= 3 {
+                let inter = ta.intersection(tb).count();
+                if inter >= 3 {
+                    let union = ta.len() + tb.len() - inter;
+                    let jaccard = inter as f32 / union.max(1) as f32;
+                    if jaccard >= 0.72 {
+                        let shared: Vec<String> = ta.intersection(tb).take(5).cloned().collect();
+                        out.push(CannibalizationIssue {
+                            kind: "Keyword Cannibalization".into(),
+                            topic_or_similarity: format!("{:.0}% overlap ({})", jaccard * 100.0, shared.join(", ")),
+                            page_a: pa.final_url.clone(),
+                            title_a: pa.title.clone(),
+                            page_b: pb.final_url.clone(),
+                            title_b: pb.title.clone(),
+                        });
+                        if out.len() >= 250 {
+                            return out;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+fn find_interlink_opportunities(ok_pages: &[&CrawledPageData], outlink_sets: &HashMap<String, HashSet<String>>) -> Vec<InterlinkOpportunity> {
+    let generic: HashSet<&'static str> = [
+        "home", "about", "about us", "contact", "contact us", "blog", "services",
+        "privacy policy", "terms of service", "terms", "faq", "faqs", "testimonials", "careers", "career",
+    ]
+    .into_iter()
+    .collect();
+
+    let mut targets: Vec<(String, String, String, String)> = Vec::new();
+    for p in ok_pages {
+        let is_noindex = p.meta_robots.to_lowercase().contains("noindex") || p.x_robots_tag.to_lowercase().contains("noindex");
+        if is_noindex || urls_canonical_equal(&p.final_url, "") {
+            continue;
+        }
+        let raw_phrase = p
+            .h1s
+            .first()
+            .cloned()
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| p.title.split(['|', '-', '–', ':']).next().unwrap_or("").trim().to_string());
+        let clean = raw_phrase.split_whitespace().collect::<Vec<_>>().join(" ");
+        let low = clean.to_lowercase();
+        let word_cnt = clean.split_whitespace().count();
+        if word_cnt >= 2 && clean.chars().count() >= 10 && clean.chars().count() <= 55 && !generic.contains(low.as_str()) {
+            targets.push((norm_url_key(&p.final_url), p.final_url.clone(), clean, low));
+        }
+    }
+
+    let mut opps = Vec::new();
+    let mut seen_pair: HashSet<(String, String)> = HashSet::new();
+
+    for src in ok_pages {
+        if src.sentences.is_empty() {
+            continue;
+        }
+        let src_key = norm_url_key(&src.final_url);
+        let already_links = outlink_sets.get(&src_key);
+
+        for (t_key, t_url, t_label, t_low) in &targets {
+            if t_key == &src_key {
+                continue;
+            }
+            if already_links.map(|s| s.contains(t_key)).unwrap_or(false) {
+                continue;
+            }
+            if !src.body_text_lower.contains(t_low.as_str()) {
+                continue;
+            }
+            if let Some(sent) = src.sentences.iter().find(|s| s.to_lowercase().contains(t_low.as_str())) {
+                if seen_pair.insert((src_key.clone(), t_key.clone())) {
+                    opps.push(InterlinkOpportunity {
+                        source_url: src.final_url.clone(),
+                        keyword: t_label.clone(),
+                        target_url: t_url.clone(),
+                        target_title: t_label.clone(),
+                        snippet: sent.clone(),
+                    });
+                    if opps.len() >= 400 {
+                        return opps;
+                    }
+                }
+            }
+        }
+    }
+    opps
+}
+
+fn norm_url_key(s: &str) -> String {
+    if let Ok(mut u) = Url::parse(s.trim()) {
+        u.set_fragment(None);
+        let host = u.host_str().unwrap_or("").to_lowercase();
+        let host_clean = host.strip_prefix("www.").unwrap_or(&host);
+        let mut path = u.path().to_lowercase();
+        if path.len() > 1 && path.ends_with('/') {
+            path.pop();
+        }
+        if path.is_empty() {
+            path = "/".to_string();
+        }
+        let query = u.query().map(|q| format!("?{}", q.to_lowercase())).unwrap_or_default();
+        format!("{}://{}{}{}", u.scheme().to_lowercase(), host_clean, path, query)
+    } else {
+        s.trim().to_lowercase()
+    }
 }
 
 fn is_viewport_ok(vp: Option<&str>) -> bool {

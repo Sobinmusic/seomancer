@@ -20,6 +20,7 @@ let audioCtx = null;
 let animTimer = null;
 let abortFlag = false;
 let currentMode = 'single';
+let gscData = null;
 
 const HISTORY_KEY = 'seomancer_history_v1';
 
@@ -152,6 +153,12 @@ async function browserFetch(targetUrl, { timeoutMs = 9500, method = 'GET' } = {}
         const ttfb = parseInt(resp.headers.get('X-TTFB-Ms') || String(Math.round(performance.now() - t0)), 10);
         const hdrLen = resp.headers.get('X-Content-Length');
         const sizeBytes = hdrLen ? parseInt(hdrLen, 10) : new Blob([text]).size;
+        const xRobotsTag = resp.headers.get('X-Robots-Tag') || '';
+        let redirectChain = [];
+        try {
+          const rawChain = resp.headers.get('X-Redirect-Chain');
+          if (rawChain) redirectChain = JSON.parse(rawChain);
+        } catch (_) {}
         return {
           ok: realStatus >= 200 && realStatus < 400,
           status: resp.status === 200 ? realStatus : 0,
@@ -159,6 +166,8 @@ async function browserFetch(targetUrl, { timeoutMs = 9500, method = 'GET' } = {}
           finalUrl,
           ttfb,
           text,
+          xRobotsTag,
+          redirectChain,
           sizeBytes: Number.isFinite(sizeBytes) ? sizeBytes : 0
         };
       }
@@ -174,6 +183,8 @@ async function browserFetch(targetUrl, { timeoutMs = 9500, method = 'GET' } = {}
           : targetUrl,
         ttfb,
         text,
+        xRobotsTag: resp.headers.get('x-robots-tag') || '',
+        redirectChain: resp.redirected && resp.url ? [`3xx ${targetUrl}`, `${resp.status} ${resp.url}`] : [],
         sizeBytes: Number.isFinite(sizeBytes) ? sizeBytes : 0
       };
     } finally {
@@ -391,27 +402,32 @@ async function runSingleAuditInBrowser(rawUrl, rawSitemap, maxPages) {
   }
   log(28, 'Sitemap', `Discovered ${sitemapUrls.length} URL(s) from sitemap(s).`, true);
 
-  // 3. Concurrent BFS Crawl (up to 1000 URLs, zero head-of-line blocking)
+  // 3. Concurrent BFS Crawl (up to 1000 URLs, tracking Click Depth)
   const cap = Math.max(1, Math.min(1000, maxPages || 1000));
   const enqueued = new Set();
+  const depthMap = new Map();
   const frontier = [];
 
-  const pushUrl = (raw) => {
+  const pushUrl = (raw, depth = 99) => {
     const norm = normalizeUrl(raw, baseUrl);
     if (!norm) return;
     if (canonicalHost(new URL(norm).hostname) !== baseHost) return;
     if (!isLikelyHtml(norm)) return;
     const k = dedupKey(norm);
+    const prevDepth = depthMap.get(k);
+    if (prevDepth === undefined || depth < prevDepth) {
+      depthMap.set(k, depth);
+    }
     if (!enqueued.has(k)) {
       enqueued.add(k);
       frontier.push(norm);
     }
   };
 
-  pushUrl(baseUrl);
+  pushUrl(baseUrl, 0);
   for (const u of sitemapUrls) {
     if (enqueued.size >= cap) break;
-    pushUrl(u);
+    pushUrl(u, 99);
   }
 
   const crawledPages = [];
@@ -436,6 +452,7 @@ async function runSingleAuditInBrowser(rawUrl, rawSitemap, maxPages) {
       }
 
       const target = frontier.shift();
+      const targetDepth = depthMap.get(dedupKey(target)) ?? 99;
       claimed++;
       activeWorkers++;
 
@@ -454,12 +471,16 @@ async function runSingleAuditInBrowser(rawUrl, rawSitemap, maxPages) {
           res.ttfb,
           res.sizeBytes,
           res.text,
-          baseHost
+          baseHost,
+          res.xRobotsTag || '',
+          JSON.stringify(res.redirectChain || []),
+          targetDepth
         );
         const pageData = JSON.parse(pageJson);
         if (pageData.status === 200) {
+          const nextDepth = targetDepth < 99 ? targetDepth + 1 : 99;
           for (const link of pageData.internal_links || []) {
-            if (enqueued.size < cap * 2) pushUrl(link);
+            if (enqueued.size < cap * 2) pushUrl(link, nextDepth);
           }
         }
         crawledPages.push(pageData);
@@ -511,8 +532,10 @@ async function runSingleAuditInBrowser(rawUrl, rawSitemap, maxPages) {
     robots_ok: robotsOk,
     robots_has_sitemap: robotsSitemaps.length > 0,
     robots_disallows: robotsDisallows,
+    robots_txt: robotsOk ? robotsRes.text : '',
     sitemap_found: sitemapFound,
     sitemap_urls_count: sitemapUrls.length,
+    sitemap_urls: sitemapUrls.slice(0, 2500),
     pages: crawledPages,
     ext_results: extResults.filter(Boolean),
     img_results: imgResults.filter(Boolean),
@@ -520,6 +543,7 @@ async function runSingleAuditInBrowser(rawUrl, rawSitemap, maxPages) {
   };
 
   const report = JSON.parse(compile_report_wasm(JSON.stringify(compileInput)));
+  if (gscData) applyGscToReport(report, gscData);
   saveReportToHistory(report);
   log(100, 'Done', `Audit complete! ${report.pages_crawled} pages in ${report.duration_secs}s | Mana Score: ${report.mana_score}/100`, true);
   return report;
@@ -848,6 +872,7 @@ function updateLoadingUI(job) {
 
 // ================= RESULTS RENDERING =================
 function renderReport(report) {
+  if (gscData && !report.gsc_merged) applyGscToReport(report, gscData);
   currentReport = report;
   document.getElementById('nav-results').classList.remove('hidden');
   document.getElementById('issue-detail').classList.add('hidden');
@@ -1026,19 +1051,35 @@ window.inspectPage = function (idx) {
   const hTree = (p.heading_hierarchy || []).length
     ? p.heading_hierarchy.join('\n')
     : '(No H1-H6 headings found)';
+  const serpTitle = p.title || '(Missing Title)';
+  const serpDesc = p.meta_desc || '(Missing Meta Description)';
+  const depthLabel = p.click_depth === 99 ? 'Sitemap-only' : `${p.click_depth ?? 0}`;
+  const gscLine = (p.gsc_impressions !== undefined)
+    ? `<div style="margin-top:6px;"><strong>GSC Data:</strong> ${p.gsc_clicks} Clicks | ${p.gsc_impressions} Impr | ${p.gsc_ctr} CTR | Pos ${p.gsc_position}</div>`
+    : '';
+
   box.innerHTML = `
     <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px;">
       <strong>PAGE INSPECTION: ${esc(p.url)}</strong>
       <button class="btn btn-sm" onclick="document.getElementById('page-inspector').classList.add('hidden')">Close</button>
     </div>
+    <div class="serp-preview">
+      <div style="font-size:10px;font-weight:700;margin-bottom:4px;">GOOGLE SERP SNIPPET PREVIEW</div>
+      <div class="serp-url">${esc(p.url)}</div>
+      <div class="serp-title">${esc(serpTitle.slice(0, 68))}${serpTitle.length > 68 ? '...' : ''}</div>
+      <div class="serp-desc">${esc(serpDesc.slice(0, 165))}${serpDesc.length > 165 ? '...' : ''}</div>
+    </div>
     <div class="detail-grid">
       <div class="detail-box">
-        <div class="field-label">Meta &amp; Canonical</div>
-        <div><strong>Title (${p.title_len ?? (p.title || '').length} chars):</strong> ${esc(p.title || '(missing)')}</div>
-        <div style="margin-top:6px;"><strong>Meta Desc (${p.meta_desc_len ?? (p.meta_desc || '').length} chars):</strong> ${esc(p.meta_desc || '(missing)')}</div>
+        <div class="field-label">Meta, Canonical &amp; Tech</div>
+        <div><strong>Title (${p.title_len ?? (p.title || '').length} chars, ~${p.title_px || 0}px / 580px):</strong> ${esc(p.title || '(missing)')}</div>
+        <div style="margin-top:6px;"><strong>Meta Desc (${p.meta_desc_len ?? (p.meta_desc || '').length} chars, ~${p.meta_desc_px || 0}px / 920px):</strong> ${esc(p.meta_desc || '(missing)')}</div>
         <div style="margin-top:6px;"><strong>Canonical (${esc(p.canonical_status || 'N/A')}):</strong> ${esc((p.canonicals || []).join(' | ') || '(none)')}</div>
-        <div style="margin-top:6px;"><strong>Indexable:</strong> ${p.indexable ? 'Yes' : 'No'} | <strong>Robots:</strong> ${esc(p.meta_robots || '(none)')} | <strong>Lang:</strong> ${esc(p.html_lang || '(none)')}</div>
+        <div style="margin-top:6px;"><strong>Indexable:</strong> ${p.indexable ? 'Yes' : 'No'} | <strong>Depth:</strong> ${esc(depthLabel)} | <strong>Inlinks:</strong> ${p.inlinks_count ?? 0}</div>
+        <div style="margin-top:6px;"><strong>Robots:</strong> ${esc(p.meta_robots || '(none)')} | <strong>X-Robots-Tag:</strong> ${esc(p.x_robots_tag || '(none)')}</div>
+        <div style="margin-top:6px;"><strong>Readability:</strong> ${p.readability_score ?? 0} (${esc(p.readability_grade || 'N/A')}) | <strong>Lang:</strong> ${esc(p.html_lang || '(none)')}</div>
         <div style="margin-top:6px;"><strong>Schema Types:</strong> ${esc((p.schema_types || []).join(', ') || '(none)')}</div>
+        ${gscLine}
       </div>
       <div class="detail-box">
         <div class="field-label">H-Tag Hierarchy (${(p.heading_hierarchy || []).length} headings)</div>
@@ -1280,6 +1321,119 @@ function esc(s) {
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;');
 }
+
+// ================= GOOGLE SEARCH CONSOLE CSV MERGE =================
+function parseCsvRows(text) {
+  const rows = [];
+  let row = [];
+  let field = '';
+  let inQuotes = false;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (inQuotes) {
+      if (ch === '"' && text[i + 1] === '"') {
+        field += '"';
+        i++;
+      } else if (ch === '"') {
+        inQuotes = false;
+      } else {
+        field += ch;
+      }
+    } else if (ch === '"') {
+      inQuotes = true;
+    } else if (ch === ',') {
+      row.push(field.trim());
+      field = '';
+    } else if (ch === '\n' || ch === '\r') {
+      if (ch === '\r' && text[i + 1] === '\n') i++;
+      row.push(field.trim());
+      if (row.some((c) => c.length > 0)) rows.push(row);
+      row = [];
+      field = '';
+    } else {
+      field += ch;
+    }
+  }
+  if (field.length > 0 || row.length > 0) {
+    row.push(field.trim());
+    if (row.some((c) => c.length > 0)) rows.push(row);
+  }
+  return rows;
+}
+
+function parseGscCsv(text) {
+  const rows = parseCsvRows(text);
+  if (rows.length < 2) return null;
+  const headers = rows[0].map((h) => h.toLowerCase());
+  const urlCol = headers.findIndex((h) => h === 'top pages' || h === 'page' || h === 'url' || h.includes('url'));
+  if (urlCol < 0) return null;
+  const clicksCol = headers.findIndex((h) => h.includes('click'));
+  const imprCol = headers.findIndex((h) => h.includes('impression'));
+  const ctrCol = headers.findIndex((h) => h.includes('ctr'));
+  const posCol = headers.findIndex((h) => h.includes('position'));
+  const is404Export = clicksCol < 0 && imprCol < 0;
+
+  const metricsByKey = new Map();
+  const gsc404Urls = [];
+  for (let i = 1; i < rows.length; i++) {
+    const r = rows[i];
+    const u = (r[urlCol] || '').trim();
+    if (!u || !/^https?:\/\//i.test(u)) continue;
+    const key = dedupKey(u);
+    if (is404Export) {
+      gsc404Urls.push(u);
+    } else {
+      metricsByKey.set(key, {
+        url: u,
+        clicks: clicksCol >= 0 ? Number(String(r[clicksCol] || '0').replace(/,/g, '')) || 0 : 0,
+        impressions: imprCol >= 0 ? Number(String(r[imprCol] || '0').replace(/,/g, '')) || 0 : 0,
+        ctr: ctrCol >= 0 ? String(r[ctrCol] || '') : '',
+        position: posCol >= 0 ? Number(String(r[posCol] || '0').replace(/,/g, '')) || 0 : 0
+      });
+    }
+  }
+  return { metricsByKey, gsc404Urls, rowCount: rows.length - 1 };
+}
+
+function applyGscToReport(report, gsc) {
+  if (!report || !gsc) return;
+  let matched = 0;
+  for (const p of report.pages || []) {
+    const m = gsc.metricsByKey.get(dedupKey(p.url)) || gsc.metricsByKey.get(dedupKey(p.requested_url || p.url));
+    if (m) {
+      p.gsc_clicks = m.clicks;
+      p.gsc_impressions = m.impressions;
+      p.gsc_ctr = m.ctr;
+      p.gsc_position = m.position;
+      matched++;
+    }
+  }
+  if (gsc.gsc404Urls.length) {
+    report.gsc_404_urls = gsc.gsc404Urls;
+  }
+  report.gsc_merged = true;
+  return matched;
+}
+
+window.handleGscUpload = async function (event) {
+  const file = event.target.files && event.target.files[0];
+  if (!file) return;
+  const text = await file.text();
+  const parsed = parseGscCsv(text);
+  if (!parsed) {
+    alert('Could not detect a URL/Page column in this CSV. Please export Pages.csv or 404 URLs from Google Search Console.');
+    return;
+  }
+  gscData = parsed;
+  const statusEl = document.getElementById('gsc-status-home');
+  if (statusEl) statusEl.textContent = `GSC Loaded: ${parsed.rowCount} rows (${file.name})`;
+  if (currentReport) {
+    const matched = applyGscToReport(currentReport, gscData);
+    renderPagesAndKeywords();
+    beep(760, 0.08);
+    alert(`Merged GSC CSV (${file.name}): matched ${matched} crawled page(s) and ${parsed.gsc404Urls.length} GSC 404 URL(s). Click XLSX (EXCEL) to export.`);
+  }
+};
 
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') window.closeDetail();
