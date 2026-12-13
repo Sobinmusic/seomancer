@@ -6,6 +6,7 @@ import init, {
   export_markdown_wasm,
   export_pdf_wasm
 } from './pkg/seomancer_wasm.js';
+import { buildWorkbook } from './excel-export.js';
 
 let wasmReady = false;
 let currentReport = null;
@@ -50,13 +51,13 @@ window.addEventListener('DOMContentLoaded', async () => {
 });
 
 function typewriterIntro() {
-  const txt = "100% Browser-Side Rust + WebAssembly SEO Oracle. Enter a URL & optional Sitemap to expose crawl curses, broken links, and performance hexes.";
+  const txt = "100% Browser-Side Rust + WebAssembly SEO Oracle. Crawl up to 1,000 URLs concurrently and export multi-sheet Excel reports.";
   const el = document.getElementById('typewriter-intro');
   let i = 0;
   const t = setInterval(() => {
     el.textContent = txt.slice(0, ++i);
     if (i >= txt.length) clearInterval(t);
-  }, 16);
+  }, 14);
 }
 
 // ================= SOUND (Web Audio 8-bit) =================
@@ -118,31 +119,52 @@ window.cancelAudit = function () {
   window.showView('home');
 };
 
-// ================= BROWSER FETCH (DIRECT + VERCEL RELAY + FALLBACK) =================
-async function browserFetch(targetUrl, timeoutMs = 15000) {
+// ================= FAST BROWSER FETCH (SMART HOST STRATEGY + RELAY) =================
+const hostStrategyCache = new Map();
+let relayAvailable = location.protocol === 'http:' || location.protocol === 'https:';
+
+async function browserFetch(targetUrl, { timeoutMs = 9500, method = 'GET' } = {}) {
   const mode = document.getElementById('cors-mode').value;
   const customPrefix = document.getElementById('custom-proxy').value.trim();
+  let hostKey = '';
+  try {
+    hostKey = new URL(targetUrl).hostname.toLowerCase();
+  } catch (_) {}
 
-  const tryFetch = async (fetchUrl, isRelay = false) => {
+  const tryFetch = async (fetchUrl, isRelay = false, reqMethod = 'GET') => {
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), timeoutMs);
     const t0 = performance.now();
     try {
-      const resp = await fetch(fetchUrl, { signal: ctrl.signal, redirect: 'follow' });
-      const text = await resp.text();
+      const resp = await fetch(fetchUrl, {
+        method: isRelay ? 'GET' : reqMethod,
+        signal: ctrl.signal,
+        redirect: 'follow'
+      });
       if (isRelay) {
+        if (resp.status === 404) {
+          relayAvailable = false;
+          throw new Error('Relay endpoint not found');
+        }
+        const text = reqMethod === 'HEAD' ? '' : await resp.text();
         const realStatus = parseInt(resp.headers.get('X-Target-Status') || String(resp.status), 10);
         const finalUrl = resp.headers.get('X-Final-Url') || targetUrl;
         const ttfb = parseInt(resp.headers.get('X-TTFB-Ms') || String(Math.round(performance.now() - t0)), 10);
+        const hdrLen = resp.headers.get('X-Content-Length');
+        const sizeBytes = hdrLen ? parseInt(hdrLen, 10) : new Blob([text]).size;
         return {
           ok: realStatus >= 200 && realStatus < 400,
           status: resp.status === 200 ? realStatus : 0,
+          relayResponded: true,
           finalUrl,
           ttfb,
           text,
-          sizeBytes: new Blob([text]).size
+          sizeBytes: Number.isFinite(sizeBytes) ? sizeBytes : 0
         };
       }
+      const text = reqMethod === 'HEAD' ? '' : await resp.text();
+      const hdrLen = resp.headers.get('content-length');
+      const sizeBytes = hdrLen ? parseInt(hdrLen, 10) : new Blob([text]).size;
       const ttfb = Math.round(performance.now() - t0);
       return {
         ok: resp.ok,
@@ -152,7 +174,7 @@ async function browserFetch(targetUrl, timeoutMs = 15000) {
           : targetUrl,
         ttfb,
         text,
-        sizeBytes: new Blob([text]).size
+        sizeBytes: Number.isFinite(sizeBytes) ? sizeBytes : 0
       };
     } finally {
       clearTimeout(timer);
@@ -161,34 +183,45 @@ async function browserFetch(targetUrl, timeoutMs = 15000) {
 
   if (mode === 'custom' && customPrefix) {
     try {
-      return await tryFetch(customPrefix + encodeURIComponent(targetUrl));
+      return await tryFetch(customPrefix + encodeURIComponent(targetUrl), false, method);
     } catch (e) {
       return { ok: false, status: 0, finalUrl: targetUrl, ttfb: 0, text: '', sizeBytes: 0, error: e.message };
     }
   }
 
-  // 1. Try direct fetch first (works for CORS-enabled sites)
-  try {
-    const direct = await tryFetch(targetUrl);
-    if (direct.status > 0) return direct;
-  } catch (directErr) {
-    if (mode === 'direct') {
-      return { ok: false, status: 0, finalUrl: targetUrl, ttfb: 0, text: '', sizeBytes: 0, error: directErr.message };
+  const cachedStrategy = hostStrategyCache.get(hostKey);
+
+  // 1. Try direct fetch unless we already know this host blocks CORS
+  if (mode === 'direct' || cachedStrategy !== 'relay') {
+    try {
+      const direct = await tryFetch(targetUrl, false, method);
+      if (direct.status > 0) {
+        if (hostKey && !cachedStrategy) hostStrategyCache.set(hostKey, 'direct');
+        return direct;
+      }
+    } catch (directErr) {
+      if (mode === 'direct') {
+        return { ok: false, status: 0, finalUrl: targetUrl, ttfb: 0, text: '', sizeBytes: 0, error: directErr.message };
+      }
     }
   }
 
-  // 2. Try same-origin Vercel CORS relay (/api/proxy) if hosted on Vercel
-  if (location.protocol === 'http:' || location.protocol === 'https:') {
+  // 2. Try same-origin Vercel CORS relay (/api/proxy)
+  if (relayAvailable) {
     try {
-      const relay = await tryFetch(`/api/proxy?url=${encodeURIComponent(targetUrl)}`, true);
-      if (relay.status > 0) return relay;
+      const relayUrl = `/api/proxy?url=${encodeURIComponent(targetUrl)}${method === 'HEAD' ? '&method=HEAD' : ''}`;
+      const relay = await tryFetch(relayUrl, true, method);
+      if (hostKey && relay.status > 0) hostStrategyCache.set(hostKey, 'relay');
+      if (relay.status > 0 || relay.relayResponded) {
+        return relay;
+      }
     } catch (_) {}
   }
 
-  // 3. Fallback to public CORS proxies (skip 401/403/5xx proxy rejections)
+  // 3. Fallback to public CORS proxies only when no same-origin relay is available (e.g. file://)
   for (const makeProxy of PUBLIC_PROXIES) {
     try {
-      const res = await tryFetch(makeProxy(targetUrl));
+      const res = await tryFetch(makeProxy(targetUrl), false, 'GET');
       if (res.status >= 200 && res.status < 400) return res;
     } catch (_) {}
   }
@@ -197,8 +230,22 @@ async function browserFetch(targetUrl, timeoutMs = 15000) {
 }
 
 async function checkHeadOrFetch(targetUrl) {
-  const res = await browserFetch(targetUrl, 8000);
+  const res = await browserFetch(targetUrl, { timeoutMs: 7000, method: 'HEAD' });
   return { url: targetUrl, status: res.status, content_length: res.sizeBytes || null };
+}
+
+async function runPool(items, concurrency, fn) {
+  const out = new Array(items.length);
+  let idx = 0;
+  const workers = Array.from({ length: Math.min(concurrency, items.length) }, async () => {
+    while (!abortFlag) {
+      const i = idx++;
+      if (i >= items.length) break;
+      out[i] = await fn(items[i], i);
+    }
+  });
+  await Promise.all(workers);
+  return out;
 }
 
 // ================= AUDIT ENGINE (RUST WASM) =================
@@ -251,17 +298,24 @@ async function runSingleAuditInBrowser(rawUrl, rawSitemap, maxPages) {
   const baseUrl = normalizeUrl(rawUrl);
   if (!baseUrl) throw new Error('Invalid target URL');
   const baseHost = canonicalHost(new URL(baseUrl).hostname);
+  const concurrency = Math.max(4, Math.min(24, parseInt(document.getElementById('crawl-concurrency')?.value || '16', 10) || 16));
 
   const logs = [];
-  const log = (pct, phase, msg) => {
+  let lastUiUpdate = 0;
+  const log = (pct, phase, msg, forceUi = false) => {
     logs.push(msg);
-    updateLoadingUI({ progress_pct: pct, phase, logs });
+    if (logs.length > 120) logs.shift();
+    const now = performance.now();
+    if (forceUi || now - lastUiUpdate > 120) {
+      lastUiUpdate = now;
+      updateLoadingUI({ progress_pct: pct, phase, logs });
+    }
   };
 
-  log(5, 'Init', `Awakening Rust/WASM crystal ball for ${baseUrl}`);
+  log(5, 'Init', `Awakening Rust/WASM crystal ball for ${baseUrl} (${concurrency} workers)`, true);
 
-  // 1. robots.txt
-  log(10, 'Robots', 'Consulting /robots.txt...');
+  // 1. robots.txt (also warms host CORS strategy cache)
+  log(10, 'Robots', 'Consulting /robots.txt...', true);
   const robotsUrl = new URL('/robots.txt', baseUrl).toString();
   const robotsRes = await browserFetch(robotsUrl);
   let robotsOk = false;
@@ -281,13 +335,13 @@ async function runSingleAuditInBrowser(rawUrl, rawSitemap, maxPages) {
         if (val) robotsDisallows++;
       }
     }
-    log(15, 'Robots', `robots.txt found (${robotsDisallows} disallow rules, ${robotsSitemaps.length} sitemaps)`);
+    log(15, 'Robots', `robots.txt found (${robotsDisallows} disallow rules, ${robotsSitemaps.length} sitemaps)`, true);
   } else {
-    log(15, 'Robots', 'robots.txt missing or returned HTML.');
+    log(15, 'Robots', 'robots.txt missing or returned HTML.', true);
   }
 
-  // 2. sitemap.xml
-  log(20, 'Sitemap', 'Scrying sitemap.xml via Rust XML parser...');
+  // 2. sitemap.xml (parallel discovery)
+  log(20, 'Sitemap', 'Scrying sitemap.xml via Rust XML parser...', true);
   const smTargets = [];
   if (rawSitemap && rawSitemap.trim()) {
     const smNorm = normalizeUrl(rawSitemap);
@@ -305,24 +359,36 @@ async function runSingleAuditInBrowser(rawUrl, rawSitemap, maxPages) {
   let sitemapFound = false;
   const sitemapUrls = [];
   const visitedSm = new Set();
-  const smQueue = smTargets.map((u) => ({ u, depth: 0 }));
+  let smQueue = smTargets.map((u) => ({ u, depth: 0 }));
 
   while (smQueue.length > 0 && !abortFlag) {
-    const { u, depth } = smQueue.shift();
-    if (depth > 2 || visitedSm.has(u)) continue;
-    visitedSm.add(u);
-    const smRes = await browserFetch(u);
-    if (smRes.status === 200 && (smRes.text.includes('<urlset') || smRes.text.includes('<sitemapindex'))) {
-      sitemapFound = true;
-      const parsed = JSON.parse(parse_sitemap_wasm(smRes.text));
-      for (const sub of parsed.sub_sitemaps || []) smQueue.push({ u: sub, depth: depth + 1 });
-      for (const loc of parsed.urls || []) sitemapUrls.push(loc);
+    const batch = [];
+    while (smQueue.length > 0 && batch.length < 8) {
+      const item = smQueue.shift();
+      if (item.depth <= 2 && !visitedSm.has(item.u)) {
+        visitedSm.add(item.u);
+        batch.push(item);
+      }
     }
+    if (!batch.length) break;
+    const responses = await Promise.all(batch.map((item) => browserFetch(item.u)));
+    for (let i = 0; i < batch.length; i++) {
+      const smRes = responses[i];
+      if (smRes.status === 200 && (smRes.text.includes('<urlset') || smRes.text.includes('<sitemapindex'))) {
+        sitemapFound = true;
+        const parsed = JSON.parse(parse_sitemap_wasm(smRes.text));
+        for (const sub of parsed.sub_sitemaps || []) {
+          if (!visitedSm.has(sub)) smQueue.push({ u: sub, depth: batch[i].depth + 1 });
+        }
+        for (const loc of parsed.urls || []) sitemapUrls.push(loc);
+      }
+    }
+    if (sitemapUrls.length >= 2500) break;
   }
-  log(28, 'Sitemap', `Discovered ${sitemapUrls.length} URL(s) from sitemap(s).`);
+  log(28, 'Sitemap', `Discovered ${sitemapUrls.length} URL(s) from sitemap(s).`, true);
 
-  // 3. BFS Crawl
-  const cap = Math.max(1, Math.min(1000, maxPages || 25));
+  // 3. Concurrent BFS Crawl (up to 1000 URLs, zero head-of-line blocking)
+  const cap = Math.max(1, Math.min(1000, maxPages || 1000));
   const enqueued = new Set();
   const frontier = [];
 
@@ -339,41 +405,71 @@ async function runSingleAuditInBrowser(rawUrl, rawSitemap, maxPages) {
   };
 
   pushUrl(baseUrl);
-  for (const u of sitemapUrls.slice(0, cap)) pushUrl(u);
-
-  const crawledPages = [];
-  const batchSize = 6;
-
-  while (frontier.length > 0 && crawledPages.length < cap && !abortFlag) {
-    const batch = frontier.splice(0, Math.min(batchSize, cap - crawledPages.length));
-    const results = await Promise.all(batch.map((u) => browserFetch(u)));
-    for (let i = 0; i < batch.length; i++) {
-      const res = results[i];
-      const pageJson = analyze_page_wasm(
-        batch[i],
-        res.finalUrl,
-        res.status,
-        res.ttfb,
-        res.sizeBytes,
-        res.text,
-        baseHost
-      );
-      const pageData = JSON.parse(pageJson);
-      if (pageData.status === 200) {
-        for (const link of pageData.internal_links || []) {
-          if (crawledPages.length + frontier.length < cap * 2) pushUrl(link);
-        }
-      }
-      crawledPages.push(pageData);
-    }
-    const pct = Math.min(75, 30 + Math.round((crawledPages.length * 45) / cap));
-    log(pct, 'Crawling', `Consulting the oracle... crawled ${crawledPages.length}/${cap} pages`);
+  for (const u of sitemapUrls) {
+    if (enqueued.size >= cap) break;
+    pushUrl(u);
   }
 
-  if (abortFlag) throw new Error('Audit aborted by user');
+  const crawledPages = [];
+  let claimed = 0;
+  let activeWorkers = 0;
+  let waiters = [];
+  const notifyWaiters = () => {
+    const list = waiters;
+    waiters = [];
+    for (const resolve of list) resolve();
+  };
 
-  // 4. External links & images
-  log(78, 'Links', 'Checking sampled external links & image payloads...');
+  const workerCount = Math.min(concurrency, cap);
+  const workers = Array.from({ length: workerCount }, async () => {
+    while (!abortFlag) {
+      if (claimed >= cap) break;
+      if (frontier.length === 0) {
+        if (activeWorkers === 0) break;
+        await new Promise((res) => waiters.push(res));
+        continue;
+      }
+
+      const target = frontier.shift();
+      claimed++;
+      activeWorkers++;
+
+      try {
+        const res = await browserFetch(target);
+        const pageJson = analyze_page_wasm(
+          target,
+          res.finalUrl,
+          res.status,
+          res.ttfb,
+          res.sizeBytes,
+          res.text,
+          baseHost
+        );
+        const pageData = JSON.parse(pageJson);
+        if (pageData.status === 200) {
+          for (const link of pageData.internal_links || []) {
+            if (enqueued.size < cap * 2) pushUrl(link);
+          }
+        }
+        crawledPages.push(pageData);
+
+        if (crawledPages.length % 5 === 0 || crawledPages.length === cap) {
+          const pct = Math.min(76, 30 + Math.round((crawledPages.length * 46) / cap));
+          log(pct, 'Crawling', `Crawled ${crawledPages.length}/${cap} pages (${frontier.length} queued)`);
+        }
+      } finally {
+        activeWorkers--;
+        notifyWaiters();
+      }
+    }
+  });
+
+  await Promise.all(workers);
+
+  if (abortFlag) throw new Error('Audit aborted by user');
+  log(78, 'Links', `Crawled ${crawledPages.length} pages. Checking sampled external links & images via HEAD...`, true);
+
+  // 4. External links, images & uncrawled sitemap URLs (fast concurrent HEAD pool)
   const extSet = new Set();
   const imgSet = new Set();
   for (const p of crawledPages) {
@@ -381,19 +477,18 @@ async function runSingleAuditInBrowser(rawUrl, rawSitemap, maxPages) {
     for (const img of p.img_urls || []) if (img.startsWith('http')) imgSet.add(img);
   }
 
-  const extSample = Array.from(extSet).slice(0, 20);
-  const imgSample = Array.from(imgSet).slice(0, 25);
-
-  const extResults = await Promise.all(extSample.map(checkHeadOrFetch));
-  log(88, 'Performance', 'Measuring image payloads...');
-  const imgResults = await Promise.all(imgSample.map(checkHeadOrFetch));
-
-  // Sample uncrawled sitemap URLs
+  const extSample = Array.from(extSet).slice(0, 40);
+  const imgSample = Array.from(imgSet).slice(0, 40);
   const crawledKeys = new Set(crawledPages.map((p) => dedupKey(p.final_url)));
-  const uncrawledSm = sitemapUrls.filter((u) => !crawledKeys.has(dedupKey(u))).slice(0, 15);
-  const smResults = await Promise.all(uncrawledSm.map(checkHeadOrFetch));
+  const uncrawledSm = sitemapUrls.filter((u) => !crawledKeys.has(dedupKey(u))).slice(0, 25);
 
-  log(95, 'Scoring', 'Computing Mana Score in Rust WASM...');
+  const [extResults, imgResults, smResults] = await Promise.all([
+    runPool(extSample, concurrency, checkHeadOrFetch),
+    runPool(imgSample, concurrency, checkHeadOrFetch),
+    runPool(uncrawledSm, concurrency, checkHeadOrFetch)
+  ]);
+
+  log(95, 'Scoring', 'Computing Mana Score & building multi-sheet data in Rust WASM...', true);
   const now = new Date();
   const id = `audit_${now.toISOString().replace(/[-:T.Z]/g, '').slice(0, 15)}`;
   const compileInput = {
@@ -408,21 +503,21 @@ async function runSingleAuditInBrowser(rawUrl, rawSitemap, maxPages) {
     sitemap_found: sitemapFound,
     sitemap_urls_count: sitemapUrls.length,
     pages: crawledPages,
-    ext_results: extResults,
-    img_results: imgResults,
-    sm_results: smResults
+    ext_results: extResults.filter(Boolean),
+    img_results: imgResults.filter(Boolean),
+    sm_results: smResults.filter(Boolean)
   };
 
   const report = JSON.parse(compile_report_wasm(JSON.stringify(compileInput)));
   saveReportToHistory(report);
-  log(100, 'Done', `Audit complete! Mana Score: ${report.mana_score}/100`);
+  log(100, 'Done', `Audit complete! ${report.pages_crawled} pages in ${report.duration_secs}s | Mana Score: ${report.mana_score}/100`, true);
   return report;
 }
 
 async function castAudit() {
   const url = document.getElementById('input-url').value.trim();
   const sitemap = document.getElementById('input-sitemap').value.trim();
-  const maxPages = parseInt(document.getElementById('input-max').value, 10) || 25;
+  const maxPages = parseInt(document.getElementById('input-max').value, 10) || 1000;
   if (!url) {
     beep(180, 0.15);
     alert('Enter a target URL first!');
@@ -453,7 +548,7 @@ async function castAudit() {
 
 async function castBulkAudit() {
   const raw = document.getElementById('input-bulk').value;
-  const urls = raw.split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
+  const urls = raw.split(/\r?\n/).map((s) => s.trim()).filter(Boolean).slice(0, 1000);
   const maxPages = parseInt(document.getElementById('bulk-max').value, 10) || 1;
   if (!urls.length) {
     beep(180, 0.15);
@@ -516,23 +611,23 @@ window.loadMockReport = function () {
     sitemap_url: 'https://demo-arcane-shop.example/sitemap.xml',
     timestamp: 'DEMO SCROLL (MOCK DATA)',
     mana_score: 74,
-    pages_crawled: 18,
+    pages_crawled: 2,
     curses_found: 3,
-    warnings_found: 5,
-    passed_count: 12,
-    duration_secs: 2.4,
-    total_words: 9420,
+    warnings_found: 4,
+    passed_count: 14,
+    duration_secs: 1.8,
+    total_words: 1120,
     categories: [
-      { category: 'Technical', score: 78, pass_count: 4, warn_count: 2, fail_count: 1 },
+      { category: 'Technical', score: 78, pass_count: 5, warn_count: 2, fail_count: 1 },
       { category: 'On-Page', score: 72, pass_count: 2, warn_count: 2, fail_count: 1 },
-      { category: 'Content', score: 85, pass_count: 1, warn_count: 1, fail_count: 0 },
+      { category: 'Content', score: 85, pass_count: 2, warn_count: 0, fail_count: 0 },
       { category: 'Links', score: 68, pass_count: 2, warn_count: 0, fail_count: 1 },
       { category: 'Performance', score: 70, pass_count: 3, warn_count: 0, fail_count: 0 }
     ],
     checks: [
       {
         id: 'tech-https', name: 'HTTPS Encryption', category: 'Technical', status: 'PASS',
-        summary: 'All 18 crawled pages are served over HTTPS.',
+        summary: 'All crawled pages are served over HTTPS.',
         why_it_matters: 'HTTPS is a confirmed Google ranking signal and protects user data.',
         recommended_fix: 'Enforce HTTPS site-wide via 301 redirects.',
         affected_count: 0, affected_urls: []
@@ -546,38 +641,31 @@ window.loadMockReport = function () {
       },
       {
         id: 'onpage-headings', name: 'H1-H6 Heading Hierarchy', category: 'On-Page', status: 'FAIL',
-        summary: '2 pages missing H1; 3 pages skip from H1 to H3.',
+        summary: '1 page missing H1; 1 page skips heading levels.',
         why_it_matters: 'Logical heading hierarchy clarifies topical structure for bots and screen readers.',
         recommended_fix: 'Add one descriptive H1 per page and keep sequential H1 -> H2 -> H3 order.',
-        affected_count: 5, affected_urls: ['https://demo-arcane-shop.example/contact', 'https://demo-arcane-shop.example/faq']
+        affected_count: 2, affected_urls: ['https://demo-arcane-shop.example/', 'https://demo-arcane-shop.example/old-pricing']
       },
       {
         id: 'links-internal', name: 'Broken Internal Links & 4xx/5xx Pages', category: 'Links', status: 'FAIL',
-        summary: '2 internal URLs returned HTTP 404.',
+        summary: '1 internal URL returned HTTP 404.',
         why_it_matters: 'Broken internal links waste crawl budget and leak link equity.',
         recommended_fix: 'Update broken hrefs or add 301 redirects to live equivalents.',
-        affected_count: 2, affected_urls: ['https://demo-arcane-shop.example/old-pricing (HTTP 404)']
+        affected_count: 1, affected_urls: ['https://demo-arcane-shop.example/old-pricing (HTTP 404)']
       },
       {
         id: 'onpage-title', name: 'Title Tags (Presence, Length & Uniqueness)', category: 'On-Page', status: 'WARN',
-        summary: '0 missing, 4 outside 30-60 chars, 2 duplicate titles.',
+        summary: '1 missing, 1 outside 30-60 chars, 0 duplicate titles.',
         why_it_matters: 'Title tags drive SERP click-through rate and topical relevance.',
         recommended_fix: 'Write unique 30-60 character titles for every page.',
-        affected_count: 6, affected_urls: ['https://demo-arcane-shop.example/blog/page/2']
+        affected_count: 2, affected_urls: ['https://demo-arcane-shop.example/']
       },
       {
-        id: 'tech-robots', name: 'robots.txt & Sitemap Directive', category: 'Technical', status: 'WARN',
-        summary: '/robots.txt exists but lacks a Sitemap: directive.',
-        why_it_matters: 'Search engines use robots.txt to locate your XML sitemap.',
-        recommended_fix: 'Add "Sitemap: https://demo-arcane-shop.example/sitemap.xml" to robots.txt.',
-        affected_count: 1, affected_urls: ['https://demo-arcane-shop.example/robots.txt']
-      },
-      {
-        id: 'content-thin', name: 'Word Count & Thin Content', category: 'Content', status: 'WARN',
-        summary: 'Average 523 words/page; 2 pages under 300 words.',
-        why_it_matters: 'Thin pages struggle to rank for competitive search queries.',
-        recommended_fix: 'Expand thin pages with helpful details and FAQs.',
-        affected_count: 2, affected_urls: ['https://demo-arcane-shop.example/terms (140 words)']
+        id: 'onpage-desc', name: 'Meta Descriptions', category: 'On-Page', status: 'WARN',
+        summary: '1 missing, 0 outside 70-160 chars, 0 duplicate(s).',
+        why_it_matters: 'Compelling meta descriptions improve organic CTR and SERP snippet control.',
+        recommended_fix: 'Add unique 70-160 character meta descriptions summarizing each page.',
+        affected_count: 1, affected_urls: ['https://demo-arcane-shop.example/old-pricing']
       }
     ],
     keywords: [
@@ -586,9 +674,118 @@ window.loadMockReport = function () {
       { word: 'scroll', count: 29, density_pct: 1.29 }
     ],
     pages: [
-      { url: 'https://demo-arcane-shop.example/', status: 200, title: 'Arcane Shop Home', word_count: 840, ttfb_ms: 140, size_kb: 42.3 },
-      { url: 'https://demo-arcane-shop.example/old-pricing', status: 404, title: '', word_count: 0, ttfb_ms: 90, size_kb: 4.1 }
-    ]
+      {
+        url: 'https://demo-arcane-shop.example/',
+        requested_url: 'https://demo-arcane-shop.example/',
+        redirected: false,
+        status: 200,
+        title: 'Arcane Shop Home — Technical SEO Artifacts & Tools',
+        title_len: 50,
+        title_duplicate: false,
+        meta_desc: 'Explore browser-side technical SEO artifacts, crawling grimoires, and performance spells for modern web teams.',
+        meta_desc_len: 109,
+        desc_duplicate: false,
+        canonicals: ['https://demo-arcane-shop.example/'],
+        canonical_status: 'Self-Referencing',
+        meta_robots: 'index, follow',
+        indexable: true,
+        viewport: 'width=device-width, initial-scale=1',
+        html_lang: 'en',
+        https: true,
+        h1s: ['Intelligent Product Development & SEO'],
+        heading_counts: [1, 2, 3, 4, 0, 0],
+        heading_hierarchy: [
+          'H3: Overview',
+          'H4: AI & Intelligent Systems',
+          'H4: Generative AI',
+          'H1: Intelligent Product Development & SEO',
+          'H2: Driving Transformation Across Industries',
+          'H4: Healthcare',
+          'H2: Results & Strategies',
+          'H3: Agile, Insightful, Cost-Conscious',
+          'H4: Testimonials & Success Stories',
+          'H3: Explore'
+        ],
+        heading_issues: ['Starts with H3 before H1', 'Skipped level (H2 -> H4)'],
+        total_imgs: 6,
+        missing_alt_imgs: 1,
+        empty_alt_imgs: 0,
+        missing_alt_img_urls: ['https://demo-arcane-shop.example/img/hero.png'],
+        internal_links_count: 24,
+        external_links_count: 5,
+        hash_links: 1,
+        js_links: 0,
+        empty_anchors: 0,
+        nofollow_internal: 0,
+        json_ld_count: 1,
+        schema_types: ['Organization', 'WebSite'],
+        invalid_json_ld_count: 0,
+        og_title: 'Arcane Shop Home',
+        og_description: 'Browser-side technical SEO artifacts.',
+        og_image: 'https://demo-arcane-shop.example/og.png',
+        twitter_card: 'summary_large_image',
+        word_count: 1120,
+        duplicate_body: false,
+        body_hash: 'a1b2c3d4e5f60001',
+        ttfb_ms: 140,
+        size_kb: 42.3,
+        render_blocking: 1
+      },
+      {
+        url: 'https://demo-arcane-shop.example/old-pricing',
+        requested_url: 'https://demo-arcane-shop.example/old-pricing',
+        redirected: false,
+        status: 404,
+        title: '',
+        title_len: 0,
+        title_duplicate: false,
+        meta_desc: '',
+        meta_desc_len: 0,
+        desc_duplicate: false,
+        canonicals: [],
+        canonical_status: 'Non-200',
+        meta_robots: '',
+        indexable: false,
+        viewport: '',
+        html_lang: '',
+        https: true,
+        h1s: [],
+        heading_counts: [0, 0, 0, 0, 0, 0],
+        heading_hierarchy: [],
+        heading_issues: ['Missing H1'],
+        total_imgs: 0,
+        missing_alt_imgs: 0,
+        empty_alt_imgs: 0,
+        missing_alt_img_urls: [],
+        internal_links_count: 0,
+        external_links_count: 0,
+        hash_links: 0,
+        js_links: 0,
+        empty_anchors: 0,
+        nofollow_internal: 0,
+        json_ld_count: 0,
+        schema_types: [],
+        invalid_json_ld_count: 0,
+        og_title: '',
+        og_description: '',
+        og_image: '',
+        twitter_card: '',
+        word_count: 0,
+        duplicate_body: false,
+        body_hash: '0',
+        ttfb_ms: 90,
+        size_kb: 4.1,
+        render_blocking: 0
+      }
+    ],
+    ext_results: [
+      { url: 'https://schema.org/Organization', status: 200, content_length: 18400 },
+      { url: 'https://expired-partner.example/ref', status: 404, content_length: 0 }
+    ],
+    img_results: [
+      { url: 'https://demo-arcane-shop.example/img/hero.png', status: 200, content_length: 84000 }
+    ],
+    sm_results: []
   };
   bulkReports = [];
   document.getElementById('bulk-switcher').classList.add('hidden');
@@ -768,14 +965,15 @@ function renderPagesAndKeywords() {
   const kwHtml = currentReport.keywords.map((k) => `
     <tr><td><strong>${esc(k.word)}</strong></td><td>${k.count}</td><td>${k.density_pct.toFixed(2)}%</td></tr>
   `).join('');
-  const pgHtml = currentReport.pages.map((p) => `
-    <tr>
+  const pgHtml = currentReport.pages.map((p, idx) => `
+    <tr class="issue-row" onclick="inspectPage(${idx})">
       <td style="word-break:break-all;">${esc(p.url)}</td>
       <td>${p.status}</td>
       <td>${esc(p.title || '(none)')}</td>
+      <td>${esc(p.canonical_status || '-')}</td>
+      <td>${(p.heading_hierarchy || []).length}</td>
       <td>${p.word_count}</td>
       <td>${p.ttfb_ms} ms</td>
-      <td>${p.size_kb.toFixed(1)} KB</td>
     </tr>
   `).join('');
 
@@ -783,15 +981,49 @@ function renderPagesAndKeywords() {
     <div class="detail-grid" style="grid-template-columns:1fr 2fr;">
       <div class="detail-box">
         <div class="field-label">Top Keyword Density (${currentReport.total_words} total words)</div>
-        <div class="table-wrap"><table><thead><tr><th>Word</th><th>Count</th><th>Density</th></tr></thead><tbody>${kwHtml || '<tr><td colspan="3">No keywords extracted</td></tr>'}</tbody></table></div>
+        <div class="table-wrap" style="max-height:360px;overflow-y:auto;"><table><thead><tr><th>Word</th><th>Count</th><th>Density</th></tr></thead><tbody>${kwHtml || '<tr><td colspan="3">No keywords extracted</td></tr>'}</tbody></table></div>
       </div>
       <div class="detail-box">
-        <div class="field-label">Crawled Pages (${currentReport.pages.length})</div>
-        <div class="table-wrap" style="max-height:360px;overflow-y:auto;"><table><thead><tr><th>URL</th><th>HTTP</th><th>Title</th><th>Words</th><th>Latency</th><th>Size</th></tr></thead><tbody>${pgHtml}</tbody></table></div>
+        <div class="field-label">Crawled Pages (${currentReport.pages.length}) — Click a row to inspect H-Tags &amp; Meta</div>
+        <div class="table-wrap" style="max-height:360px;overflow-y:auto;"><table><thead><tr><th>URL</th><th>HTTP</th><th>Title</th><th>Canonical</th><th>H-Tags</th><th>Words</th><th>Latency</th></tr></thead><tbody>${pgHtml}</tbody></table></div>
+      </div>
+    </div>
+    <div id="page-inspector" class="detail-box hidden" style="margin-top:12px;"></div>
+  `;
+}
+
+window.inspectPage = function (idx) {
+  if (!currentReport || !currentReport.pages[idx]) return;
+  beep(600, 0.04);
+  const p = currentReport.pages[idx];
+  const box = document.getElementById('page-inspector');
+  const hTree = (p.heading_hierarchy || []).length
+    ? p.heading_hierarchy.join('\n')
+    : '(No H1-H6 headings found)';
+  box.innerHTML = `
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px;">
+      <strong>PAGE INSPECTION: ${esc(p.url)}</strong>
+      <button class="btn btn-sm" onclick="document.getElementById('page-inspector').classList.add('hidden')">Close</button>
+    </div>
+    <div class="detail-grid">
+      <div class="detail-box">
+        <div class="field-label">Meta &amp; Canonical</div>
+        <div><strong>Title (${p.title_len ?? (p.title || '').length} chars):</strong> ${esc(p.title || '(missing)')}</div>
+        <div style="margin-top:6px;"><strong>Meta Desc (${p.meta_desc_len ?? (p.meta_desc || '').length} chars):</strong> ${esc(p.meta_desc || '(missing)')}</div>
+        <div style="margin-top:6px;"><strong>Canonical (${esc(p.canonical_status || 'N/A')}):</strong> ${esc((p.canonicals || []).join(' | ') || '(none)')}</div>
+        <div style="margin-top:6px;"><strong>Indexable:</strong> ${p.indexable ? 'Yes' : 'No'} | <strong>Robots:</strong> ${esc(p.meta_robots || '(none)')} | <strong>Lang:</strong> ${esc(p.html_lang || '(none)')}</div>
+        <div style="margin-top:6px;"><strong>Schema Types:</strong> ${esc((p.schema_types || []).join(', ') || '(none)')}</div>
+      </div>
+      <div class="detail-box">
+        <div class="field-label">H-Tag Hierarchy (${(p.heading_hierarchy || []).length} headings)</div>
+        <div><strong>Issues:</strong> ${esc((p.heading_issues || []).join(' | ') || 'None')}</div>
+        <pre class="htag-tree">${esc(hTree)}</pre>
       </div>
     </div>
   `;
-}
+  box.classList.remove('hidden');
+  box.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+};
 
 function openDetail(c) {
   beep(640, 0.05);
@@ -818,7 +1050,7 @@ window.closeDetail = function () {
   document.getElementById('issue-detail').classList.add('hidden');
 };
 
-// ================= CLIENT-SIDE EXPORTS (RUST WASM) =================
+// ================= CLIENT-SIDE EXPORTS (EXCEL + RUST WASM) =================
 function downloadBlob(blob, filename) {
   const a = document.createElement('a');
   const url = URL.createObjectURL(blob);
@@ -829,6 +1061,21 @@ function downloadBlob(blob, filename) {
   a.remove();
   URL.revokeObjectURL(url);
 }
+
+window.exportExcel = function () {
+  if (!currentReport) return;
+  if (!window.XLSX) {
+    alert('Excel export library failed to load. Please refresh the page.');
+    return;
+  }
+  beep(740, 0.08);
+  const wb = buildWorkbook(currentReport, window.XLSX);
+  const out = window.XLSX.write(wb, { bookType: 'xlsx', type: 'array' });
+  downloadBlob(
+    new Blob([out], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }),
+    `seomancer_${currentReport.id}.xlsx`
+  );
+};
 
 window.exportCSV = async function () {
   if (!currentReport) return;
@@ -854,7 +1101,7 @@ window.exportPDF = async function () {
   downloadBlob(new Blob([bytes], { type: 'application/pdf' }), `seomancer_${currentReport.id}.pdf`);
 };
 
-// ================= HISTORY & COMPARE (localStorage) =================
+// ================= HISTORY & COMPARE (localStorage, Quota-Safe) =================
 function getHistoryList() {
   try {
     return JSON.parse(localStorage.getItem(HISTORY_KEY) || '[]');
@@ -863,11 +1110,31 @@ function getHistoryList() {
   }
 }
 
+function slimReportForStorage(report) {
+  if (!report || !Array.isArray(report.pages) || report.pages.length <= 50) return report;
+  return {
+    ...report,
+    pages: report.pages.slice(0, 200).map((p) => ({
+      ...p,
+      heading_hierarchy: (p.heading_hierarchy || []).slice(0, 30),
+      missing_alt_img_urls: []
+    }))
+  };
+}
+
 function saveReportToHistory(report) {
-  const list = getHistoryList().filter((r) => r.id !== report.id);
-  list.unshift(report);
-  if (list.length > 25) list.length = 25;
-  localStorage.setItem(HISTORY_KEY, JSON.stringify(list));
+  const slim = slimReportForStorage(report);
+  const list = getHistoryList().filter((r) => r.id !== slim.id);
+  list.unshift(slim);
+  if (list.length > 20) list.length = 20;
+  while (list.length > 0) {
+    try {
+      localStorage.setItem(HISTORY_KEY, JSON.stringify(list));
+      return;
+    } catch (_) {
+      list.pop();
+    }
+  }
 }
 
 window.openHistory = function () {
@@ -906,7 +1173,9 @@ window.loadSaved = function (id) {
 window.deleteSaved = function (id) {
   beep(280, 0.06);
   const list = getHistoryList().filter((r) => r.id !== id);
-  localStorage.setItem(HISTORY_KEY, JSON.stringify(list));
+  try {
+    localStorage.setItem(HISTORY_KEY, JSON.stringify(list));
+  } catch (_) {}
   window.openHistory();
 };
 

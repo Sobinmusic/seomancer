@@ -4,6 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>SEOmancer // 1-Bit Browser SEO Auditor</title>
+  <link rel="icon" type="image/jpeg" href="assets/seomancer-logo.jpg" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;700&family=Press+Start+2P&family=VT323&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="styles.css" />
@@ -13,7 +14,10 @@
 
 <header class="menubar" role="navigation" aria-label="Primary">
   <div class="menubar-left">
-    <span class="brand-pill">SEOMANCER // WEB</span>
+    <span class="brand-pill">
+      <img src="assets/seomancer-logo.jpg" alt="" class="brand-logo" />
+      SEOMANCER // WEB
+    </span>
     <button class="btn btn-sm" onclick="showView('home')">Home</button>
     <button class="btn btn-sm hidden" id="nav-results" onclick="showView('results')">Results</button>
     <button class="btn btn-sm" onclick="openHistory()">Grimoire History</button>
@@ -33,20 +37,14 @@
     </div>
     <div class="win-body">
       <div class="ascii-hero">
-<pre class="ascii-art" aria-hidden="true">      /\
-     /  \      *
-    /____\   (   )
-   ( o  o )   \ /
-    \ == /   --*--
-   /|    |\   / \
-  / |____| \
-    |    |   [SEO]
-   _|    |_  [WEB]</pre>
+        <div class="logo-frame">
+          <img src="assets/seomancer-logo.jpg" alt="SEOmancer SEO Audit Tool Logo" class="hero-logo" />
+        </div>
         <div class="hero-copy">
           <h1 class="hero-title">SEOMANCER<span class="cursor-blink"></span></h1>
-          <p id="typewriter-intro" style="margin:0 0 8px 0;"></p>
-          <div style="font-size:12px;">
-            MODE:
+          <p id="typewriter-intro" style="margin:0 0 10px 0;"></p>
+          <div style="font-size:12px;display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+            <span>MODE:</span>
             <button class="btn btn-sm active" id="mode-single-btn" onclick="setMode('single')">Single Site</button>
             <button class="btn btn-sm" id="mode-bulk-btn" onclick="setMode('bulk')">Bulk URL Queue</button>
           </div>
@@ -65,16 +63,16 @@
             <input id="input-sitemap" class="input" type="url" placeholder="Auto-detect /sitemap.xml or paste URL" />
           </div>
           <div>
-            <label class="field-label" for="input-max">Max Pages</label>
+            <label class="field-label" for="input-max">Max Pages (Up to 1000)</label>
             <select id="input-max" class="select">
               <option value="1">1 (Single Page)</option>
               <option value="10">10 Pages</option>
-              <option value="25" selected>25 Pages</option>
+              <option value="25">25 Pages</option>
               <option value="50">50 Pages</option>
               <option value="100">100 Pages</option>
               <option value="250">250 Pages</option>
               <option value="500">500 Pages</option>
-              <option value="1000">1000 Pages</option>
+              <option value="1000" selected>1000 Pages (Max)</option>
             </select>
           </div>
         </div>
@@ -82,9 +80,9 @@
 
       <!-- Bulk Mode -->
       <div id="panel-bulk" class="hidden">
-        <label class="field-label" for="input-bulk">Bulk URLs (one per line, audited sequentially in browser)</label>
+        <label class="field-label" for="input-bulk">Bulk URLs (up to 1000 URLs, one per line)</label>
         <textarea id="input-bulk" class="textarea" placeholder="https://example.com/&#10;https://example.org/"></textarea>
-        <div style="width:190px;margin:10px 0;">
+        <div style="width:210px;margin:10px 0;">
           <label class="field-label" for="bulk-max">Pages Per URL</label>
           <select id="bulk-max" class="select">
             <option value="1" selected>1 Page / URL</option>
@@ -97,17 +95,22 @@
         </div>
       </div>
 
-      <!-- CORS Relay Config (100% browser-only) -->
+      <!-- CORS Relay & Speed Config -->
       <div class="proxy-row">
         <div>
-          <label class="field-label" for="cors-mode" style="margin:0;">Browser Fetch Mode</label>
-          <div style="font-size:11px;">Runs 100% in-browser (no backend)</div>
+          <label class="field-label" for="cors-mode" style="margin:0;">Fetch &amp; Speed Mode</label>
+          <div style="font-size:11px;">Concurrent Rust/WASM crawler (up to 1000 URLs)</div>
         </div>
         <div style="display:flex;gap:8px;flex-wrap:wrap;">
           <select id="cors-mode" class="select" style="width:auto;min-width:220px;">
-            <option value="auto" selected>Auto (Direct + Public CORS Proxy)</option>
+            <option value="auto" selected>Auto (Smart Relay + Direct)</option>
             <option value="direct">Direct Fetch Only (CORS sites)</option>
             <option value="custom">Custom CORS Proxy Prefix</option>
+          </select>
+          <select id="crawl-concurrency" class="select" style="width:auto;min-width:170px;" title="Parallel crawl workers">
+            <option value="8">8 Workers (Gentle)</option>
+            <option value="16" selected>16 Workers (Fast)</option>
+            <option value="24">24 Workers (Turbo)</option>
           </select>
           <input id="custom-proxy" class="input hidden" style="flex:1;min-width:220px;" placeholder="https://your-proxy.example/?url=" />
         </div>
@@ -128,11 +131,14 @@
     </div>
     <div class="win-body">
       <div class="oracle-box">
-        <pre id="oracle-anim" class="ascii-art" style="display:inline-block;margin-bottom:8px;">
+        <div style="display:flex;justify-content:center;align-items:center;gap:16px;flex-wrap:wrap;margin-bottom:8px;">
+          <img src="assets/seomancer-logo.jpg" alt="SEOmancer" class="loading-logo" />
+          <pre id="oracle-anim" class="ascii-art" style="display:inline-block;margin:0;">
    . * .
   (  O  )
    ` * '
-        </pre>
+          </pre>
+        </div>
         <div id="loading-phase" style="font-family:var(--font-pixel);font-size:12px;">CONSULTING THE ORACLE...</div>
         <div id="loading-bar" class="block-bar">[░░░░░░░░░░░░░░░░░░░░] 0%</div>
         <div id="bulk-queue-status" style="font-size:12px;font-weight:700;"></div>
@@ -156,6 +162,7 @@
       <div class="score-header">
         <div class="mana-card">
           <div class="mana-inner">
+            <img src="assets/seomancer-logo.jpg" alt="SEOmancer" class="results-logo" />
             <div style="font-family:var(--font-pixel);font-size:10px;">MANA SCORE</div>
             <div class="mana-num" id="res-mana">--</div>
             <div id="res-mana-bar" style="font-weight:700;font-size:12px;"></div>
@@ -181,7 +188,7 @@
         <button class="btn btn-sm" data-cat="Links" onclick="setCatTab('Links', this)">Links</button>
         <button class="btn btn-sm" data-cat="Performance" onclick="setCatTab('Performance', this)">Performance</button>
         <button class="btn btn-sm" data-cat="SPELLBOOK" onclick="setCatTab('SPELLBOOK', this)">Spell Book (Fixes)</button>
-        <button class="btn btn-sm" data-cat="PAGES" onclick="setCatTab('PAGES', this)">Pages & Keywords</button>
+        <button class="btn btn-sm" data-cat="PAGES" onclick="setCatTab('PAGES', this)">Pages, H-Tags &amp; Keywords</button>
       </div>
 
       <div class="filter-bar">
@@ -193,7 +200,8 @@
           <button class="btn btn-sm" data-sev="PASS" onclick="setSevFilter('PASS', this)">[✓] PASS</button>
         </div>
         <div class="filter-group">
-          <input id="search-issues" class="input" style="padding:5px 8px;width:210px;font-size:12px;" placeholder="Filter checks..." oninput="renderTable()" />
+          <input id="search-issues" class="input" style="padding:5px 8px;width:200px;font-size:12px;" placeholder="Filter checks..." oninput="renderTable()" />
+          <button class="btn btn-sm btn-primary" onclick="exportExcel()" title="Download multi-sheet Excel workbook (.xlsx)">XLSX (EXCEL)</button>
           <button class="btn btn-sm" onclick="exportCSV()">CSV</button>
           <button class="btn btn-sm" onclick="exportMarkdown()">MD</button>
           <button class="btn btn-sm" onclick="exportPDF()">PDF</button>
@@ -302,6 +310,7 @@
   </section>
 </main>
 
+<script src="vendor/xlsx.full.min.js"></script>
 <script type="module" src="app.js"></script>
 </body>
 </html>
