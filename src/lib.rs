@@ -18,6 +18,8 @@ struct PageSelectors {
     render_blocking: Selector,
     json_ld: Selector,
     body: Selector,
+    paragraph: Selector,
+    faq_marker: Selector,
 }
 
 fn selectors() -> &'static PageSelectors {
@@ -33,6 +35,8 @@ fn selectors() -> &'static PageSelectors {
         render_blocking: Selector::parse("head link[rel='stylesheet'], head script[src]").unwrap(),
         json_ld: Selector::parse("script[type='application/ld+json']").unwrap(),
         body: Selector::parse("body").unwrap(),
+        paragraph: Selector::parse("p").unwrap(),
+        faq_marker: Selector::parse("details > summary, [id*='faq' i], [class*='faq' i]").unwrap(),
     })
 }
 
@@ -97,6 +101,32 @@ pub struct KeywordStat {
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
+pub struct ImageAltInfo {
+    pub src: String,
+    pub alt: String,
+    pub status: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct InterlinkInfo {
+    pub anchor: String,
+    pub target: String,
+    pub position: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct BrokenLinkDetail {
+    pub url: String,
+    pub status: u16,
+    pub kind: String,
+    pub found_on: Vec<String>,
+    pub redirect_to: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
 pub struct PageSummary {
     pub url: String,
     pub requested_url: String,
@@ -108,13 +138,16 @@ pub struct PageSummary {
     pub meta_desc: String,
     pub meta_desc_len: usize,
     pub desc_duplicate: bool,
+    pub first_paragraph: String,
     pub canonicals: Vec<String>,
     pub canonical_status: String,
     pub meta_robots: String,
     pub indexable: bool,
     pub viewport: String,
+    pub viewport_ok: bool,
     pub html_lang: String,
     pub https: bool,
+    pub has_faq: bool,
     pub h1s: Vec<String>,
     pub heading_counts: [usize; 6],
     pub heading_hierarchy: Vec<String>,
@@ -123,15 +156,18 @@ pub struct PageSummary {
     pub missing_alt_imgs: usize,
     pub empty_alt_imgs: usize,
     pub missing_alt_img_urls: Vec<String>,
+    pub images: Vec<ImageAltInfo>,
     pub internal_links_count: usize,
     pub external_links_count: usize,
     pub hash_links: usize,
     pub js_links: usize,
     pub empty_anchors: usize,
     pub nofollow_internal: usize,
+    pub interlinks: Vec<InterlinkInfo>,
     pub json_ld_count: usize,
     pub schema_types: Vec<String>,
     pub invalid_json_ld_count: usize,
+    pub invalid_json_ld: Vec<String>,
     pub og_title: String,
     pub og_description: String,
     pub og_image: String,
@@ -165,6 +201,7 @@ pub struct AuditReport {
     pub ext_results: Vec<ResourceCheck>,
     pub img_results: Vec<ResourceCheck>,
     pub sm_results: Vec<ResourceCheck>,
+    pub broken_links: Vec<BrokenLinkDetail>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -177,7 +214,9 @@ pub struct CrawledPageData {
     pub size_kb: f32,
     pub title: String,
     pub meta_desc: String,
+    pub first_paragraph: String,
     pub html_lang: String,
+    pub has_faq: bool,
     pub h1s: Vec<String>,
     pub skipped_headings: bool,
     pub heading_counts: [usize; 6],
@@ -195,9 +234,11 @@ pub struct CrawledPageData {
     pub missing_alt_imgs: usize,
     pub empty_alt_imgs: usize,
     pub missing_alt_img_urls: Vec<String>,
+    pub images: Vec<ImageAltInfo>,
     pub img_urls: Vec<String>,
     pub internal_links: Vec<String>,
     pub external_links: Vec<String>,
+    pub interlinks: Vec<InterlinkInfo>,
     pub hash_links: usize,
     pub js_links: usize,
     pub empty_anchors: usize,
@@ -397,6 +438,11 @@ pub fn analyze_page_wasm(
                 if (1..=6).contains(&lvl) {
                     page.heading_counts[(lvl - 1) as usize] += 1;
                 }
+                let low_txt = txt.to_lowercase();
+                if low_txt.contains("faq") || low_txt.contains("frequently asked") {
+                    page.has_faq = true;
+                }
+
                 let entry = if txt.is_empty() {
                     format!("H{}: (empty)", lvl)
                 } else {
@@ -429,13 +475,20 @@ pub fn analyze_page_wasm(
                 .insert(0, format!("Multiple H1 ({})", page.h1s.len()));
         }
 
+        if !page.has_faq && doc.select(&sels.faq_marker).next().is_some() {
+            page.has_faq = true;
+        }
+
+        let mut seen_imgs: HashSet<String> = HashSet::new();
         for el in doc.select(&sels.img) {
             page.total_imgs += 1;
             let src = el
                 .value()
                 .attr("src")
                 .or_else(|| el.value().attr("data-src"))
-                .unwrap_or("");
+                .or_else(|| el.value().attr("data-lazy-src"))
+                .unwrap_or("")
+                .trim();
             let mut resolved_src = String::new();
             if !src.is_empty() && !src.starts_with("data:") {
                 if let Some(b) = &base {
@@ -445,18 +498,33 @@ pub fn analyze_page_wasm(
                     }
                 }
             }
-            match el.value().attr("alt") {
+            let (alt_val, alt_status) = match el.value().attr("alt") {
                 None => {
                     page.missing_alt_imgs += 1;
                     if !resolved_src.is_empty() && page.missing_alt_img_urls.len() < 20 {
-                        page.missing_alt_img_urls.push(resolved_src);
+                        page.missing_alt_img_urls.push(resolved_src.clone());
                     }
+                    ("(Missing alt attribute)".to_string(), "Missing")
                 }
-                Some(a) if a.trim().is_empty() => page.empty_alt_imgs += 1,
-                _ => {}
+                Some(a) if a.trim().is_empty() => {
+                    page.empty_alt_imgs += 1;
+                    ("(Empty alt)".to_string(), "Empty")
+                }
+                Some(a) => {
+                    let clean = a.split_whitespace().collect::<Vec<_>>().join(" ");
+                    (clean, "OK")
+                }
+            };
+            if !resolved_src.is_empty() && page.images.len() < 60 && seen_imgs.insert(resolved_src.clone()) {
+                page.images.push(ImageAltInfo {
+                    src: resolved_src,
+                    alt: alt_val,
+                    status: alt_status.to_string(),
+                });
             }
         }
 
+        let mut seen_interlinks: HashSet<(String, String)> = HashSet::new();
         for el in doc.select(&sels.anchor) {
             let href = el.value().attr("href").unwrap_or("").trim();
             if href.is_empty() || href.starts_with('#') {
@@ -467,7 +535,8 @@ pub fn analyze_page_wasm(
                 page.js_links += 1;
                 continue;
             }
-            let text = el.text().collect::<Vec<_>>().join(" ").trim().to_string();
+            let raw_text = el.text().collect::<Vec<_>>().join(" ");
+            let text = raw_text.split_whitespace().collect::<Vec<_>>().join(" ");
             if text.is_empty() && el.inner_html().trim().is_empty() {
                 page.empty_anchors += 1;
             }
@@ -485,7 +554,23 @@ pub fn analyze_page_wasm(
                         if is_nofollow {
                             page.nofollow_internal += 1;
                         }
-                        page.internal_links.push(u_str);
+                        page.internal_links.push(u_str.clone());
+
+                        // Capture contextual body interlinks (skip header/nav/footer)
+                        if !text.is_empty()
+                            && text.chars().count() >= 2
+                            && page.interlinks.len() < 25
+                            && !is_in_chrome(&el)
+                            && !urls_canonical_equal(&u_str, final_url)
+                            && seen_interlinks.insert((u_str.clone(), text.clone()))
+                        {
+                            let position = extract_context_snippet(&el, &text);
+                            page.interlinks.push(InterlinkInfo {
+                                anchor: text,
+                                target: u_str,
+                                position,
+                            });
+                        }
                     } else {
                         page.external_links.push(u_str);
                     }
@@ -514,6 +599,30 @@ pub fn analyze_page_wasm(
             match serde_json::from_str::<serde_json::Value>(&raw) {
                 Ok(val) => extract_schema_types(&val, &mut page.schema_types, &mut schema_seen),
                 Err(e) => page.invalid_json_ld.push(format!("{}: {}", final_url, e)),
+            }
+        }
+        if page
+            .schema_types
+            .iter()
+            .any(|t| t.eq_ignore_ascii_case("FAQPage") || t.eq_ignore_ascii_case("Question"))
+        {
+            page.has_faq = true;
+        }
+
+        for p_el in doc.select(&sels.paragraph) {
+            if is_in_chrome(&p_el) {
+                continue;
+            }
+            let txt = p_el
+                .text()
+                .collect::<Vec<_>>()
+                .join(" ")
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ");
+            if txt.chars().count() >= 50 {
+                page.first_paragraph = truncate(&txt, 220);
+                break;
             }
         }
 
@@ -554,6 +663,17 @@ pub fn compile_report_wasm(input_json: &str) -> String {
 
     let ok_pages: Vec<&CrawledPageData> = inp.pages.iter().filter(|p| p.status == 200).collect();
     let mut checks: Vec<SeoCheck> = Vec::new();
+
+    // Build link source map (target URL -> source pages that link to it)
+    let mut link_sources: HashMap<String, Vec<String>> = HashMap::new();
+    for p in &ok_pages {
+        for target in p.internal_links.iter().chain(p.external_links.iter()) {
+            let entry = link_sources.entry(target.clone()).or_default();
+            if entry.len() < 8 && !entry.contains(&p.final_url) {
+                entry.push(p.final_url.clone());
+            }
+        }
+    }
 
     // 1. HTTPS
     let non_https: Vec<String> = inp
@@ -703,16 +823,10 @@ pub fn compile_report_wasm(input_json: &str) -> String {
         affected_urls: noindex_pages,
     });
 
-    // 6. Mobile Viewport
+    // 6. Mobile Viewport (accurate numeric maximum-scale check)
     let bad_vp: Vec<String> = ok_pages
         .iter()
-        .filter(|p| {
-            p.viewport.is_none()
-                || p.viewport
-                    .as_ref()
-                    .map(|v| v.to_lowercase().contains("user-scalable=no") || v.to_lowercase().contains("maximum-scale=1"))
-                    .unwrap_or(false)
-        })
+        .filter(|p| !is_viewport_ok(p.viewport.as_deref()))
         .map(|p| p.final_url.clone())
         .collect();
     checks.push(SeoCheck {
@@ -993,11 +1107,22 @@ pub fn compile_report_wasm(input_json: &str) -> String {
     });
 
     // 16. Broken Internal Links
+    let mut broken_links_detail: Vec<BrokenLinkDetail> = Vec::new();
     let broken_internal: Vec<String> = inp
         .pages
         .iter()
         .filter(|p| p.status == 0 || p.status >= 400)
-        .map(|p| format!("{} (HTTP {})", p.url, p.status))
+        .map(|p| {
+            let sources = link_sources.get(&p.url).cloned().unwrap_or_default();
+            broken_links_detail.push(BrokenLinkDetail {
+                url: p.url.clone(),
+                status: p.status,
+                kind: "Internal".to_string(),
+                found_on: sources,
+                redirect_to: inp.base_url.clone(),
+            });
+            format!("{} (HTTP {})", p.url, p.status)
+        })
         .collect();
     checks.push(SeoCheck {
         id: "links-internal".into(),
@@ -1020,7 +1145,17 @@ pub fn compile_report_wasm(input_json: &str) -> String {
         .ext_results
         .iter()
         .filter(|r| r.status == 0 || r.status >= 400)
-        .map(|r| format!("{} (HTTP {})", r.url, r.status))
+        .map(|r| {
+            let sources = link_sources.get(&r.url).cloned().unwrap_or_default();
+            broken_links_detail.push(BrokenLinkDetail {
+                url: r.url.clone(),
+                status: r.status,
+                kind: "External".to_string(),
+                found_on: sources,
+                redirect_to: String::new(),
+            });
+            format!("{} (HTTP {})", r.url, r.status)
+        })
         .collect();
     checks.push(SeoCheck {
         id: "links-external".into(),
@@ -1198,6 +1333,7 @@ pub fn compile_report_wasm(input_json: &str) -> String {
             };
             let duplicate_body = p.word_count >= 50 && dup_body_hashes.contains(&p.body_hash);
             let indexable = p.status == 200 && !p.meta_robots.to_lowercase().contains("noindex");
+            let viewport_ok = is_viewport_ok(p.viewport.as_deref());
 
             PageSummary {
                 url: p.final_url.clone(),
@@ -1210,13 +1346,16 @@ pub fn compile_report_wasm(input_json: &str) -> String {
                 meta_desc: p.meta_desc.clone(),
                 meta_desc_len,
                 desc_duplicate,
+                first_paragraph: p.first_paragraph.clone(),
                 canonicals: p.canonicals.clone(),
                 canonical_status,
                 meta_robots: p.meta_robots.clone(),
                 indexable,
                 viewport: p.viewport.clone().unwrap_or_default(),
+                viewport_ok,
                 html_lang: p.html_lang.clone(),
                 https: p.final_url.starts_with("https://"),
+                has_faq: p.has_faq,
                 h1s: p.h1s.clone(),
                 heading_counts: p.heading_counts,
                 heading_hierarchy: p.heading_hierarchy.clone(),
@@ -1225,15 +1364,18 @@ pub fn compile_report_wasm(input_json: &str) -> String {
                 missing_alt_imgs: p.missing_alt_imgs,
                 empty_alt_imgs: p.empty_alt_imgs,
                 missing_alt_img_urls: p.missing_alt_img_urls.clone(),
+                images: p.images.clone(),
                 internal_links_count: p.internal_links.len(),
                 external_links_count: p.external_links.len(),
                 hash_links: p.hash_links,
                 js_links: p.js_links,
                 empty_anchors: p.empty_anchors,
                 nofollow_internal: p.nofollow_internal,
+                interlinks: p.interlinks.clone(),
                 json_ld_count: p.json_ld_count,
                 schema_types: p.schema_types.clone(),
                 invalid_json_ld_count: p.invalid_json_ld.len(),
+                invalid_json_ld: p.invalid_json_ld.clone(),
                 og_title: p.og_tags.get("og:title").cloned().unwrap_or_default(),
                 og_description: p.og_tags.get("og:description").cloned().unwrap_or_default(),
                 og_image: p.og_tags.get("og:image").cloned().unwrap_or_default(),
@@ -1267,6 +1409,7 @@ pub fn compile_report_wasm(input_json: &str) -> String {
         ext_results: inp.ext_results,
         img_results: inp.img_results,
         sm_results: inp.sm_results,
+        broken_links: broken_links_detail,
     };
 
     serde_json::to_string(&report).unwrap_or_else(|_| "{}".to_string())
@@ -1385,6 +1528,58 @@ pub fn export_pdf_wasm(report_json: &str) -> Vec<u8> {
         lines.push(String::new());
     }
     build_monospace_pdf(&lines)
+}
+
+fn is_viewport_ok(vp: Option<&str>) -> bool {
+    let Some(raw) = vp else { return false; };
+    let low = raw.trim().to_lowercase();
+    if low.is_empty() {
+        return false;
+    }
+    if low.contains("user-scalable=no") || low.contains("user-scalable=0") {
+        return false;
+    }
+    if let Some(idx) = low.find("maximum-scale=") {
+        let rest = &low[idx + "maximum-scale=".len()..];
+        let num_str: String = rest
+            .chars()
+            .take_while(|c| c.is_ascii_digit() || *c == '.')
+            .collect();
+        if let Ok(val) = num_str.parse::<f32>() {
+            if val <= 1.0 {
+                return false;
+            }
+        }
+    }
+    true
+}
+
+fn is_in_chrome(el: &scraper::ElementRef) -> bool {
+    for anc in el.ancestors() {
+        if let Some(elem) = anc.value().as_element() {
+            if matches!(elem.name(), "nav" | "header" | "footer") {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn extract_context_snippet(el: &scraper::ElementRef, fallback: &str) -> String {
+    for anc in el.ancestors() {
+        if let Some(elem) = anc.value().as_element() {
+            if matches!(elem.name(), "p" | "li" | "td" | "blockquote" | "dd" | "figcaption" | "div" | "section" | "article") {
+                if let Some(anc_ref) = scraper::ElementRef::wrap(anc) {
+                    let raw = anc_ref.text().collect::<Vec<_>>().join(" ");
+                    let clean = raw.split_whitespace().collect::<Vec<_>>().join(" ");
+                    if clean.chars().count() >= 15 {
+                        return truncate(&clean, 320);
+                    }
+                }
+            }
+        }
+    }
+    fallback.to_string()
 }
 
 fn extract_schema_types(val: &serde_json::Value, out: &mut Vec<String>, seen: &mut HashSet<String>) {

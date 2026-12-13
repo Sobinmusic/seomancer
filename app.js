@@ -411,6 +411,7 @@ async function runSingleAuditInBrowser(rawUrl, rawSitemap, maxPages) {
   }
 
   const crawledPages = [];
+  const crawledFinalKeys = new Set();
   let claimed = 0;
   let activeWorkers = 0;
   let waiters = [];
@@ -436,6 +437,12 @@ async function runSingleAuditInBrowser(rawUrl, rawSitemap, maxPages) {
 
       try {
         const res = await browserFetch(target);
+        const finalKey = dedupKey(res.finalUrl || target);
+        if (res.status === 200 && crawledFinalKeys.has(finalKey)) {
+          continue;
+        }
+        if (res.status === 200) crawledFinalKeys.add(finalKey);
+
         const pageJson = analyze_page_wasm(
           target,
           res.finalUrl,
@@ -707,16 +714,30 @@ window.loadMockReport = function () {
           'H3: Explore'
         ],
         heading_issues: ['Starts with H3 before H1', 'Skipped level (H2 -> H4)'],
-        total_imgs: 6,
+        total_imgs: 2,
         missing_alt_imgs: 1,
         empty_alt_imgs: 0,
         missing_alt_img_urls: ['https://demo-arcane-shop.example/img/hero.png'],
+        images: [
+          { src: 'https://demo-arcane-shop.example/img/hero.png', alt: '(Missing alt attribute)', status: 'Missing' },
+          { src: 'https://demo-arcane-shop.example/img/logo.png', alt: 'Arcane Shop Logo', status: 'OK' }
+        ],
+        has_faq: false,
+        viewport_ok: true,
+        first_paragraph: 'Explore browser-side technical SEO artifacts, crawling grimoires, and performance spells.',
         internal_links_count: 24,
         external_links_count: 5,
         hash_links: 1,
         js_links: 0,
         empty_anchors: 0,
         nofollow_internal: 0,
+        interlinks: [
+          {
+            anchor: 'technical SEO artifacts',
+            target: 'https://demo-arcane-shop.example/artifacts',
+            position: 'Explore browser-side technical SEO artifacts, crawling grimoires, and performance spells for modern web teams.'
+          }
+        ],
         json_ld_count: 1,
         schema_types: ['Organization', 'WebSite'],
         invalid_json_ld_count: 0,
@@ -1062,15 +1083,15 @@ function downloadBlob(blob, filename) {
   URL.revokeObjectURL(url);
 }
 
-window.exportExcel = function () {
+window.exportExcel = async function () {
   if (!currentReport) return;
-  if (!window.XLSX) {
+  if (!window.ExcelJS) {
     alert('Excel export library failed to load. Please refresh the page.');
     return;
   }
   beep(740, 0.08);
-  const wb = buildWorkbook(currentReport, window.XLSX);
-  const out = window.XLSX.write(wb, { bookType: 'xlsx', type: 'array' });
+  const wb = await buildWorkbook(currentReport, window.ExcelJS);
+  const out = await wb.xlsx.writeBuffer();
   downloadBlob(
     new Blob([out], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }),
     `seomancer_${currentReport.id}.xlsx`
@@ -1111,12 +1132,14 @@ function getHistoryList() {
 }
 
 function slimReportForStorage(report) {
-  if (!report || !Array.isArray(report.pages) || report.pages.length <= 50) return report;
+  if (!report || !Array.isArray(report.pages) || report.pages.length <= 40) return report;
   return {
     ...report,
     pages: report.pages.slice(0, 200).map((p) => ({
       ...p,
-      heading_hierarchy: (p.heading_hierarchy || []).slice(0, 30),
+      heading_hierarchy: (p.heading_hierarchy || []).slice(0, 25),
+      images: (p.images || []).slice(0, 10),
+      interlinks: (p.interlinks || []).slice(0, 5),
       missing_alt_img_urls: []
     }))
   };
