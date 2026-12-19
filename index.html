@@ -20,6 +20,7 @@
     </span>
     <button class="btn btn-sm" onclick="showView('home')">Home</button>
     <button class="btn btn-sm hidden" id="nav-results" onclick="showView('results')">Results</button>
+    <button class="btn btn-sm" onclick="toggleGscModal(true)">GSC &amp; GA4 Hub</button>
     <button class="btn btn-sm" onclick="openHistory()">Grimoire History</button>
     <button class="btn btn-sm" onclick="openCompare()">Compare Audits</button>
   </div>
@@ -195,6 +196,7 @@
         <button class="btn btn-sm" data-cat="Performance" onclick="setCatTab('Performance', this)">Performance</button>
         <button class="btn btn-sm" data-cat="SPELLBOOK" onclick="setCatTab('SPELLBOOK', this)">Spell Book (Fixes)</button>
         <button class="btn btn-sm" data-cat="PAGES" onclick="setCatTab('PAGES', this)">Pages, H-Tags &amp; Keywords</button>
+        <button class="btn btn-sm" data-cat="ANALYTICS" onclick="setCatTab('ANALYTICS', this)">GSC &amp; GA4 Insights</button>
       </div>
 
       <div class="filter-bar">
@@ -236,6 +238,7 @@
 
       <div id="spellbook-container" class="hidden"></div>
       <div id="pages-container" class="hidden"></div>
+      <div id="analytics-container" class="hidden"></div>
 
       <!-- 4. ISSUE DETAIL PANEL -->
       <div id="issue-detail" class="detail-panel hidden" role="region" aria-label="Issue Detail">
@@ -319,18 +322,16 @@
       <div id="compare-output"></div>
     </div>
   </section>
-  <!-- GOOGLE SEARCH CONSOLE API WINDOW -->
-  <section id="view-gsc" class="win hidden" aria-label="Google Search Console API">
+  <!-- GOOGLE SEARCH CONSOLE & GA4 ANALYTICS HUB -->
+  <section id="view-gsc" class="win hidden" aria-label="Google Search Console & GA4 Analytics Hub">
     <div class="win-titlebar">
-      <button class="win-close" aria-label="Close GSC API" onclick="toggleGscModal(false)">x</button>
-      <span class="win-title">Google Search Console // Direct API Link</span>
+      <button class="win-close" aria-label="Close GSC & GA4 Hub" onclick="toggleGscModal(false)">x</button>
+      <span class="win-title">SEOmancer // Search Console &amp; GA4 Analytics Hub</span>
     </div>
     <div class="win-body">
       <div class="detail-box" style="margin-bottom:12px;font-size:12px;">
-        <strong>Setup (100% Browser-Side OAuth):</strong>
-        1) In Google Cloud Console, enable <em>Google Search Console API</em>.<br />
-        2) Create an <em>OAuth Client ID (Web application)</em> with Authorized JS Origin: <code id="gsc-origin-hint">https://seomancer.vercel.app</code>.<br />
-        3) Paste your Client ID below and click <strong>Sign in with Google</strong> (or paste a short-lived Access Token from OAuth Playground).
+        <strong>Connect Google Search Console + Google Analytics 4 (100% Browser-Side OAuth):</strong>
+        Enable <em>Google Search Console API</em>, <em>Google Analytics Data API</em>, and <em>Google Analytics Admin API</em> in Google Cloud Console, add <code id="gsc-origin-hint">https://seomancer.vercel.app</code> as an Authorized JS Origin, paste your Client ID below, and sign in.
       </div>
 
       <div class="form-grid" style="grid-template-columns:1fr auto;">
@@ -339,7 +340,7 @@
           <input id="gsc-client-id" class="input" placeholder="1234567890-xxxxx.apps.googleusercontent.com" />
         </div>
         <div style="display:flex;align-items:flex-end;">
-          <button class="btn btn-primary" onclick="connectGscOAuth()">Sign in with Google</button>
+          <button class="btn btn-primary" onclick="connectGscOAuth()">Connect Google (GSC + GA4)</button>
         </div>
       </div>
 
@@ -353,11 +354,17 @@
         </div>
       </div>
 
-      <div class="form-grid" style="grid-template-columns:1fr 180px;margin-top:10px;">
+      <div class="form-grid" style="grid-template-columns:1fr 1fr 160px;margin-top:10px;">
         <div>
           <label class="field-label" for="gsc-site-select">Verified GSC Property</label>
           <select id="gsc-site-select" class="select">
-            <option value="">(Connect first to list properties)</option>
+            <option value="">(Connect first to list GSC sites)</option>
+          </select>
+        </div>
+        <div>
+          <label class="field-label" for="ga4-property-select">GA4 Property (Optional)</label>
+          <select id="ga4-property-select" class="select">
+            <option value="">(Connect first to list GA4 properties)</option>
           </select>
         </div>
         <div>
@@ -371,11 +378,14 @@
       </div>
 
       <div class="actions-row" style="margin-top:10px;">
-        <button class="btn btn-primary" onclick="pullGscApiData()">Fetch &amp; Merge GSC Data</button>
+        <button class="btn btn-primary" onclick="pullGscApiData()">Fetch &amp; Analyze Live Data</button>
         <button class="btn" onclick="inspectFlaggedUrlsGsc()">Inspect Top 15 Flagged URLs</button>
-        <button class="btn" onclick="toggleGscModal(false)">Done</button>
+        <button class="btn" onclick="loadDemoAnalytics()">Load Demo GSC + GA4</button>
+        <button class="btn" onclick="toggleGscModal(false)">Back</button>
       </div>
-      <div id="gsc-api-log" class="log-terminal" style="height:130px;margin-top:12px;">&gt; Ready to connect Google Search Console API.</div>
+      <div id="gsc-api-log" class="log-terminal" style="height:100px;margin-top:12px;">&gt; Ready to connect Google Search Console &amp; GA4.</div>
+
+      <div id="gsc-dashboard-root" style="margin-top:16px;"></div>
     </div>
   </section>
 </main>

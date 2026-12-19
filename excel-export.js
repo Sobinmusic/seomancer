@@ -654,7 +654,58 @@ export async function buildWorkbook(report, ExcelJS) {
     );
   }
 
-  // 21. Summary & Checks
+  // 21. GSC Traffic Decay (Period-over-Period)
+  if (report.analytics_insights?.decayPages?.length) {
+    addStyledSheet(
+      wb,
+      'GSC Traffic Decay',
+      [
+        { header: 'Page URL', width: 54 },
+        { header: 'Prev Clicks', width: 14 },
+        { header: 'Current Clicks', width: 14 },
+        { header: 'Click Delta', width: 14 },
+        { header: 'Prev Impressions', width: 16 },
+        { header: 'Current Impressions', width: 18 },
+        { header: 'Impr Delta', width: 14 },
+        { header: 'Avg Position', width: 14 }
+      ],
+      report.analytics_insights.decayPages.map((d) => [
+        d.url,
+        d.prevClicks,
+        d.curClicks,
+        d.clickDiff,
+        d.prevImpr,
+        d.curImpr,
+        d.imprDiff,
+        d.pos
+      ]),
+      new Set([0])
+    );
+  }
+
+  // 22. GA4 Landing Pages
+  if (report.analytics_insights?.ga4LandingPages?.length) {
+    addStyledSheet(
+      wb,
+      'GA4 Landing Pages',
+      [
+        { header: 'Landing Page', width: 54 },
+        { header: 'Sessions', width: 14 },
+        { header: 'Active Users', width: 14 },
+        { header: 'Engagement Rate', width: 16 },
+        { header: 'Views', width: 14 }
+      ],
+      report.analytics_insights.ga4LandingPages.map((l) => [
+        l.landingPage,
+        l.sessions,
+        l.users,
+        `${(l.engagementRate * 100).toFixed(1)}%`,
+        l.pageviews
+      ])
+    );
+  }
+
+  // 23. Summary & Checks
   const summaryRows = [
     ['Website / Business', report.site_name || report.url || '', '', '', ''],
     ['Target URL', report.url || '', '', '', ''],

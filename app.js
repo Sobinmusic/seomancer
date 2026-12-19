@@ -7,6 +7,15 @@ import init, {
   export_pdf_wasm
 } from './pkg/seomancer_wasm.js';
 import { buildWorkbook } from './excel-export.js';
+import {
+  analyzeSearchAndGa4,
+  renderAnalyticsView,
+  setAnalyticsSubTabState,
+  buildDemoAnalyticsPayload
+} from './analytics-dashboard.js';
+
+let currentInsights = null;
+let rawAnalyticsPayload = null;
 
 let wasmReady = false;
 let currentReport = null;
@@ -922,6 +931,12 @@ function renderReport(report) {
   window.renderTable();
   renderSpellbook();
   renderPagesAndKeywords();
+  if (rawAnalyticsPayload) {
+    currentInsights = analyzeSearchAndGa4({ ...rawAnalyticsPayload, report });
+    renderAnalyticsView(document.getElementById('analytics-container'), currentInsights);
+  } else {
+    renderAnalyticsView(document.getElementById('analytics-container'), null);
+  }
 }
 
 window.setCatTab = function (cat, btn) {
@@ -931,10 +946,13 @@ window.setCatTab = function (cat, btn) {
   btn.classList.add('active');
   const isSpell = cat === 'SPELLBOOK';
   const isPages = cat === 'PAGES';
-  document.getElementById('issues-container').classList.toggle('hidden', isSpell || isPages);
+  const isAnalytics = cat === 'ANALYTICS';
+  document.getElementById('issues-container').classList.toggle('hidden', isSpell || isPages || isAnalytics);
   document.getElementById('spellbook-container').classList.toggle('hidden', !isSpell);
   document.getElementById('pages-container').classList.toggle('hidden', !isPages);
-  if (!isSpell && !isPages) window.renderTable();
+  document.getElementById('analytics-container').classList.toggle('hidden', !isAnalytics);
+  if (isAnalytics) renderAnalyticsView(document.getElementById('analytics-container'), currentInsights);
+  else if (!isSpell && !isPages) window.renderTable();
 };
 
 window.setSevFilter = function (sev, btn) {
@@ -1461,10 +1479,10 @@ window.connectGscOAuth = function () {
     alert('Google Identity Services script is still loading or blocked. Wait 2 seconds and try again, or paste an Access Token.');
     return;
   }
-  gscLog('Requesting Google OAuth token (webmasters.readonly)...');
+  gscLog('Requesting Google OAuth token (Search Console + GA4 Analytics)...');
   gscTokenClient = window.google.accounts.oauth2.initTokenClient({
     client_id: clientId,
-    scope: 'https://www.googleapis.com/auth/webmasters.readonly',
+    scope: 'https://www.googleapis.com/auth/webmasters.readonly https://www.googleapis.com/auth/analytics.readonly',
     callback: async (resp) => {
       if (resp.error) {
         gscLog(`OAuth error: ${resp.error}`);
@@ -1472,7 +1490,7 @@ window.connectGscOAuth = function () {
         return;
       }
       gscAccessToken = resp.access_token;
-      gscLog('Authenticated with Google Search Console!');
+      gscLog('Authenticated with Google (Search Console + GA4)!');
       await window.loadGscSitesFromToken();
     }
   });
@@ -1485,37 +1503,70 @@ window.loadGscSitesFromToken = async function () {
     alert('Sign in with Google or paste an Access Token first.');
     return;
   }
-  gscLog('Fetching verified GSC properties...');
+  gscLog('Fetching verified GSC & GA4 properties...');
   try {
-    const resp = await fetch('https://www.googleapis.com/webmasters/v3/sites', {
-      headers: { Authorization: `Bearer ${token}` }
-    });
-    const data = await resp.json();
-    if (!resp.ok) {
-      throw new Error(data.error?.message || `HTTP ${resp.status}`);
+    const [gscResp, ga4Resp] = await Promise.all([
+      fetch('https://www.googleapis.com/webmasters/v3/sites', {
+        headers: { Authorization: `Bearer ${token}` }
+      }),
+      fetch('https://analyticsadmin.googleapis.com/v1beta/accountSummaries?pageSize=200', {
+        headers: { Authorization: `Bearer ${token}` }
+      }).catch(() => null)
+    ]);
+
+    const data = await gscResp.json();
+    if (!gscResp.ok) {
+      throw new Error(data.error?.message || `HTTP ${gscResp.status}`);
     }
     const entries = data.siteEntry || [];
     const sel = document.getElementById('gsc-site-select');
-    if (!entries.length) {
-      sel.innerHTML = '<option value="">No verified GSC properties found on this account</option>';
-      gscLog('Connected, but 0 verified properties returned.');
-      return;
-    }
     const targetUrl = currentReport?.url || document.getElementById('input-url')?.value || '';
     let targetHost = '';
     try { targetHost = canonicalHost(new URL(normalizeUrl(targetUrl) || '').hostname); } catch (_) {}
 
-    let matchIdx = 0;
-    sel.innerHTML = entries.map((s, idx) => {
-      const siteUrl = s.siteUrl || '';
-      if (targetHost && siteUrl.toLowerCase().includes(targetHost)) matchIdx = idx;
-      return `<option value="${esc(siteUrl)}">${esc(siteUrl)} (${esc(s.permissionLevel || '')})</option>`;
-    }).join('');
-    sel.selectedIndex = matchIdx;
-    gscLog(`Loaded ${entries.length} verified GSC property(s). Selected: ${entries[matchIdx].siteUrl}`);
+    if (!entries.length) {
+      sel.innerHTML = '<option value="">No verified GSC properties found on this account</option>';
+    } else {
+      let matchIdx = 0;
+      sel.innerHTML = entries.map((s, idx) => {
+        const siteUrl = s.siteUrl || '';
+        if (targetHost && siteUrl.toLowerCase().includes(targetHost)) matchIdx = idx;
+        return `<option value="${esc(siteUrl)}">${esc(siteUrl)} (${esc(s.permissionLevel || '')})</option>`;
+      }).join('');
+      sel.selectedIndex = matchIdx;
+    }
+
+    // Load GA4 Properties
+    const ga4Sel = document.getElementById('ga4-property-select');
+    let ga4Count = 0;
+    if (ga4Resp && ga4Resp.ok) {
+      const ga4Json = await ga4Resp.json();
+      const props = [];
+      for (const acc of ga4Json.accountSummaries || []) {
+        for (const p of acc.propertySummaries || []) {
+          const propId = (p.property || '').replace(/^properties\//, '');
+          if (propId) props.push({ id: propId, name: `${p.displayName} (${acc.displayName})` });
+        }
+      }
+      ga4Count = props.length;
+      if (props.length) {
+        let ga4Match = 0;
+        ga4Sel.innerHTML = '<option value="">(None / Skip GA4)</option>' + props.map((p, i) => {
+          if (targetHost && p.name.toLowerCase().includes(targetHost.split('.')[0])) ga4Match = i + 1;
+          return `<option value="${esc(p.id)}">${esc(p.name)} [${esc(p.id)}]</option>`;
+        }).join('');
+        ga4Sel.selectedIndex = ga4Match;
+      } else {
+        ga4Sel.innerHTML = '<option value="">No GA4 properties found</option>';
+      }
+    } else if (ga4Resp) {
+      ga4Sel.innerHTML = '<option value="">GA4 API not enabled / no access (optional)</option>';
+    }
+
+    gscLog(`Loaded ${entries.length} GSC site(s) and ${ga4Count} GA4 property(s).`);
   } catch (err) {
     gscLog(`Failed to load properties: ${err.message}`);
-    alert('GSC API error: ' + err.message);
+    alert('Google API error: ' + err.message);
   }
 };
 
@@ -1523,92 +1574,186 @@ function formatDateYMD(d) {
   return d.toISOString().slice(0, 10);
 }
 
+function finalizeAnalyticsState(payload) {
+  rawAnalyticsPayload = payload;
+  currentInsights = analyzeSearchAndGa4({ ...payload, report: currentReport });
+
+  const metricsByKey = new Map();
+  for (const p of payload.gscPages || []) {
+    metricsByKey.set(dedupKey(p.url), p);
+  }
+
+  gscData = {
+    metricsByKey,
+    gsc404Urls: gscData?.gsc404Urls || [],
+    queries: payload.gscQueries || [],
+    inspections: gscData?.inspections || [],
+    insights: currentInsights,
+    rowCount: metricsByKey.size
+  };
+
+  if (currentReport) {
+    applyGscToReport(currentReport, gscData);
+    currentReport.analytics_insights = currentInsights;
+    renderPagesAndKeywords();
+    renderAnalyticsView(document.getElementById('analytics-container'), currentInsights);
+  }
+  renderAnalyticsView(document.getElementById('gsc-dashboard-root'), currentInsights);
+}
+
+window.setAnalyticsSubTab = function (id) {
+  beep(480, 0.04);
+  setAnalyticsSubTabState(id);
+  renderAnalyticsView(document.getElementById('gsc-dashboard-root'), currentInsights);
+  renderAnalyticsView(document.getElementById('analytics-container'), currentInsights);
+};
+
+window.loadDemoAnalytics = function () {
+  beep(640, 0.07);
+  const demo = buildDemoAnalyticsPayload(currentReport);
+  finalizeAnalyticsState(demo);
+  gscLog('Loaded Demo GSC + GA4 analytics data & ran opportunity analysis!');
+};
+
 window.pullGscApiData = async function () {
   const token = getActiveGscToken();
   const siteUrl = document.getElementById('gsc-site-select')?.value;
+  const ga4Id = document.getElementById('ga4-property-select')?.value;
   const days = parseInt(document.getElementById('gsc-days')?.value || '28', 10) || 28;
   if (!token) {
-    alert('Connect Google Search Console or paste an Access Token first.');
+    alert('Connect Google or paste an Access Token first.');
     return;
   }
-  if (!siteUrl) {
-    alert('Load and select a verified GSC property first.');
+  if (!siteUrl && !ga4Id) {
+    alert('Select at least one GSC property or GA4 property.');
     return;
   }
 
   const end = new Date();
-  end.setDate(end.getDate() - 2); // GSC data has ~2 day lag
+  end.setDate(end.getDate() - 2);
   const start = new Date(end);
-  start.setDate(start.getDate() - days);
+  start.setDate(start.getDate() - (days - 1));
+  const prevEnd = new Date(start);
+  prevEnd.setDate(prevEnd.getDate() - 1);
+  const prevStart = new Date(prevEnd);
+  prevStart.setDate(prevStart.getDate() - (days - 1));
+
   const startDate = formatDateYMD(start);
   const endDate = formatDateYMD(end);
+  const prevStartDate = formatDateYMD(prevStart);
+  const prevEndDate = formatDateYMD(prevEnd);
 
-  gscLog(`Querying Search Analytics (${startDate} to ${endDate}) for ${siteUrl}...`);
-  const endpoint = `https://www.googleapis.com/webmasters/v3/sites/${encodeURIComponent(siteUrl)}/searchAnalytics/query`;
+  gscLog(`Analyzing ${days}d (${startDate}..${endDate}) vs previous (${prevStartDate}..${prevEndDate})...`);
 
   try {
-    const [pagesResp, queriesResp] = await Promise.all([
-      fetch(endpoint, {
+    let gscDates = [], gscPrevDates = [], gscPages = [], gscPrevPages = [], gscQueries = [];
+    if (siteUrl) {
+      const endpoint = `https://www.googleapis.com/webmasters/v3/sites/${encodeURIComponent(siteUrl)}/searchAnalytics/query`;
+      const qPost = (body) => fetch(endpoint, {
         method: 'POST',
         headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ startDate, endDate, dimensions: ['page'], rowLimit: 5000 })
-      }),
-      fetch(endpoint, {
+        body: JSON.stringify(body)
+      }).then(async (r) => {
+        const j = await r.json();
+        if (!r.ok) throw new Error(j.error?.message || `GSC HTTP ${r.status}`);
+        return j;
+      });
+
+      const [curDatesJ, prevDatesJ, curPagesJ, prevPagesJ, queriesJ] = await Promise.all([
+        qPost({ startDate, endDate, dimensions: ['date'], rowLimit: 500 }),
+        qPost({ startDate: prevStartDate, endDate: prevEndDate, dimensions: ['date'], rowLimit: 500 }),
+        qPost({ startDate, endDate, dimensions: ['page'], rowLimit: 5000 }),
+        qPost({ startDate: prevStartDate, endDate: prevEndDate, dimensions: ['page'], rowLimit: 5000 }),
+        qPost({ startDate, endDate, dimensions: ['page', 'query'], rowLimit: 2500 })
+      ]);
+
+      gscDates = (curDatesJ.rows || []).map((r) => ({ date: r.keys[0], clicks: r.clicks || 0, impressions: r.impressions || 0 }));
+      gscPrevDates = (prevDatesJ.rows || []).map((r) => ({ date: r.keys[0], clicks: r.clicks || 0, impressions: r.impressions || 0 }));
+      const mapPage = (r) => ({
+        url: r.keys?.[0] || '',
+        clicks: r.clicks || 0,
+        impressions: r.impressions || 0,
+        ctr: `${((r.ctr || 0) * 100).toFixed(2)}%`,
+        position: Number((r.position || 0).toFixed(1))
+      });
+      gscPages = (curPagesJ.rows || []).map(mapPage).filter((p) => p.url);
+      gscPrevPages = (prevPagesJ.rows || []).map(mapPage).filter((p) => p.url);
+      gscQueries = (queriesJ.rows || []).map((r) => ({
+        page: r.keys?.[0] || '',
+        query: r.keys?.[1] || '',
+        clicks: r.clicks || 0,
+        impressions: r.impressions || 0,
+        ctr: `${((r.ctr || 0) * 100).toFixed(2)}%`,
+        ctr_num: (r.ctr || 0) * 100,
+        position: Number((r.position || 0).toFixed(1))
+      }));
+    }
+
+    let ga4Dates = [], ga4Channels = [], ga4LandingPages = [];
+    if (ga4Id) {
+      const ga4Url = `https://analyticsdata.googleapis.com/v1beta/properties/${encodeURIComponent(ga4Id)}:runReport`;
+      const gaPost = (body) => fetch(ga4Url, {
         method: 'POST',
         headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ startDate, endDate, dimensions: ['page', 'query'], rowLimit: 2500 })
-      })
-    ]);
+        body: JSON.stringify(body)
+      }).then(async (r) => {
+        const j = await r.json();
+        if (!r.ok) throw new Error(j.error?.message || `GA4 HTTP ${r.status}`);
+        return j;
+      });
 
-    const pagesJson = await pagesResp.json();
-    const queriesJson = await queriesResp.json();
-    if (!pagesResp.ok) throw new Error(pagesJson.error?.message || `HTTP ${pagesResp.status}`);
+      const [chJ, lpJ, dtJ] = await Promise.all([
+        gaPost({
+          dateRanges: [{ startDate, endDate }],
+          dimensions: [{ name: 'sessionDefaultChannelGroup' }],
+          metrics: [{ name: 'sessions' }, { name: 'activeUsers' }, { name: 'engagedSessions' }]
+        }),
+        gaPost({
+          dateRanges: [{ startDate, endDate }],
+          dimensions: [{ name: 'landingPagePlusQueryString' }],
+          metrics: [{ name: 'sessions' }, { name: 'activeUsers' }, { name: 'engagementRate' }, { name: 'screenPageViews' }],
+          limit: 1000
+        }),
+        gaPost({
+          dateRanges: [{ startDate, endDate }],
+          dimensions: [{ name: 'date' }],
+          metrics: [{ name: 'sessions' }, { name: 'activeUsers' }],
+          orderBys: [{ dimension: { dimensionName: 'date' } }]
+        })
+      ]);
 
-    const metricsByKey = new Map();
-    for (const row of pagesJson.rows || []) {
-      const pageUrl = row.keys?.[0];
-      if (!pageUrl) continue;
-      metricsByKey.set(dedupKey(pageUrl), {
-        url: pageUrl,
-        clicks: row.clicks || 0,
-        impressions: row.impressions || 0,
-        ctr: `${((row.ctr || 0) * 100).toFixed(2)}%`,
-        position: Number((row.position || 0).toFixed(1))
+      ga4Channels = (chJ.rows || []).map((r) => ({
+        channel: r.dimensionValues?.[0]?.value || '',
+        sessions: Number(r.metricValues?.[0]?.value || 0),
+        users: Number(r.metricValues?.[1]?.value || 0),
+        engagedSessions: Number(r.metricValues?.[2]?.value || 0)
+      }));
+      ga4LandingPages = (lpJ.rows || []).map((r) => ({
+        landingPage: r.dimensionValues?.[0]?.value || '',
+        sessions: Number(r.metricValues?.[0]?.value || 0),
+        users: Number(r.metricValues?.[1]?.value || 0),
+        engagementRate: Number(r.metricValues?.[2]?.value || 0),
+        pageviews: Number(r.metricValues?.[3]?.value || 0)
+      }));
+      ga4Dates = (dtJ.rows || []).map((r) => {
+        const raw = r.dimensionValues?.[0]?.value || '';
+        const formatted = raw.length === 8 ? `${raw.slice(0, 4)}-${raw.slice(4, 6)}-${raw.slice(6, 8)}` : raw;
+        return {
+          date: formatted,
+          sessions: Number(r.metricValues?.[0]?.value || 0),
+          users: Number(r.metricValues?.[1]?.value || 0)
+        };
       });
     }
 
-    const queries = (queriesJson.rows || []).map((row) => ({
-      page: row.keys?.[0] || '',
-      query: row.keys?.[1] || '',
-      clicks: row.clicks || 0,
-      impressions: row.impressions || 0,
-      ctr: `${((row.ctr || 0) * 100).toFixed(2)}%`,
-      ctr_num: (row.ctr || 0) * 100,
-      position: Number((row.position || 0).toFixed(1))
-    }));
-
-    gscData = {
-      metricsByKey,
-      gsc404Urls: gscData?.gsc404Urls || [],
-      queries,
-      inspections: gscData?.inspections || [],
-      rowCount: metricsByKey.size
-    };
-
+    finalizeAnalyticsState({ gscDates, gscPrevDates, gscPages, gscPrevPages, gscQueries, ga4Dates, ga4Channels, ga4LandingPages });
     const statusEl = document.getElementById('gsc-status-home');
-    if (statusEl) statusEl.textContent = `GSC API: ${metricsByKey.size} pages, ${queries.length} queries`;
-
-    if (currentReport) {
-      const matched = applyGscToReport(currentReport, gscData);
-      renderPagesAndKeywords();
-      beep(780, 0.09);
-      gscLog(`Merged ${metricsByKey.size} GSC pages (${matched} matched crawled pages) & ${queries.length} Page+Query rows!`);
-    } else {
-      gscLog(`Fetched ${metricsByKey.size} pages & ${queries.length} queries. Run Cast Audit to auto-merge!`);
-    }
+    if (statusEl) statusEl.textContent = `GSC+GA4 Ready (${gscPages.length} GSC pages, ${ga4LandingPages.length} GA4 pages)`;
+    beep(780, 0.09);
+    gscLog(`Analysis complete: ${gscPages.length} GSC pages, ${gscQueries.length} queries, ${ga4LandingPages.length} GA4 landing pages!`);
   } catch (err) {
-    gscLog(`Search Analytics error: ${err.message}`);
-    alert('GSC Search Analytics failed: ' + err.message);
+    gscLog(`API error: ${err.message}`);
+    alert('GSC / GA4 API failed: ' + err.message);
   }
 };
 
