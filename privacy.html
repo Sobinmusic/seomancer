@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Privacy Policy // SEOmancer</title>
+  <link rel="icon" type="image/jpeg" href="assets/seomancer-logo.jpg" />
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;700&family=Press+Start+2P&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+<div class="scanlines" aria-hidden="true"></div>
+<main class="desktop">
+  <section class="win">
+    <div class="win-titlebar">
+      <a class="win-close" href="/" aria-label="Back to SEOmancer" style="text-decoration:none;color:#000;">x</a>
+      <span class="win-title">SEOmancer // Privacy Policy</span>
+    </div>
+    <div class="win-body">
+      <h1 class="hero-title" style="margin-bottom:12px;">PRIVACY POLICY</h1>
+      <p><strong>Effective Date:</strong> December 19, 2026</p>
+
+      <div class="detail-box" style="margin-bottom:12px;">
+        <strong>1. 100% Browser-Side Execution (Zero Server Storage)</strong>
+        <p style="margin:6px 0 0 0;">
+          SEOmancer runs entirely inside your web browser using Rust/WebAssembly and client-side JavaScript.
+          When you sign in with Google to view your Google Search Console or Google Analytics 4 (GA4) data, your OAuth access token and analytics data stay strictly in your browser memory and are never transmitted to or stored on any SEOmancer database or third-party server.
+        </p>
+      </div>
+
+      <div class="detail-box" style="margin-bottom:12px;">
+        <strong>2. Google API Data Accessed</strong>
+        <p style="margin:6px 0 0 0;">
+          SEOmancer requests read-only access solely for the features you trigger:
+        </p>
+        <ul style="margin:6px 0 0 18px;">
+          <li><code>https://www.googleapis.com/auth/webmasters.readonly</code> — to list your verified Search Console properties, read Search Analytics performance metrics, and inspect URLs.</li>
+          <li><code>https://www.googleapis.com/auth/analytics.readonly</code> — to list your GA4 properties and read landing page, channel, and session metrics.</li>
+          <li><code>https://www.googleapis.com/auth/userinfo.email</code> — to display which Google account is currently signed in.</li>
+        </ul>
+      </div>
+
+      <div class="detail-box" style="margin-bottom:12px;">
+        <strong>3. Google API Services User Data Policy (Limited Use)</strong>
+        <p style="margin:6px 0 0 0;">
+          SEOmancer's use and transfer of information received from Google APIs adheres to the
+          <a href="https://developers.google.com/terms/api-services-user-data-policy" target="_blank" rel="noopener" style="color:#000;font-weight:700;">Google API Services User Data Policy</a>,
+          including the Limited Use requirements. SEOmancer does not sell, share, or use Google user data for advertising or AI/ML model training.
+        </p>
+      </div>
+
+      <div class="detail-box" style="margin-bottom:14px;">
+        <strong>4. Local Storage &amp; Revoking Access</strong>
+        <p style="margin:6px 0 0 0;">
+          Audit history is stored locally in your own browser's <code>localStorage</code> and can be deleted anytime inside Grimoire History.
+          You can sign out inside the GSC &amp; GA4 Hub or revoke SEOmancer's access anytime via your
+          <a href="https://myaccount.google.com/permissions" target="_blank" rel="noopener" style="color:#000;font-weight:700;">Google Account Permissions</a>.
+        </p>
+      </div>
+
+      <a href="/" class="btn btn-primary" style="text-decoration:none;display:inline-block;">Back to SEOmancer</a>
+    </div>
+  </section>
+</main>
+</body>
+</html>

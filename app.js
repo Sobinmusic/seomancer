@@ -33,6 +33,7 @@ let gscData = null;
 
 const HISTORY_KEY = 'seomancer_history_v1';
 const GSC_CLIENT_KEY = 'seomancer_gsc_client_id';
+const DEFAULT_GSC_CLIENT_ID = '98257260320-3cso5k80es52i6s76hp7ljuc84m6flgb.apps.googleusercontent.com';
 let gscAccessToken = '';
 let gscTokenClient = null;
 
@@ -1469,50 +1470,71 @@ function getActiveGscToken() {
 }
 
 window.connectGscOAuth = function () {
-  const clientId = (document.getElementById('gsc-client-id')?.value || '').trim();
-  if (!clientId) {
-    alert('Enter your Google OAuth Client ID first (or paste an Access Token below).');
-    return;
-  }
-  localStorage.setItem(GSC_CLIENT_KEY, clientId);
+  const customId = (document.getElementById('gsc-client-id')?.value || '').trim();
+  const clientId = customId || DEFAULT_GSC_CLIENT_ID;
+  if (customId) localStorage.setItem(GSC_CLIENT_KEY, customId);
   if (!window.google || !window.google.accounts || !window.google.accounts.oauth2) {
-    alert('Google Identity Services script is still loading or blocked. Wait 2 seconds and try again, or paste an Access Token.');
+    alert('Google Sign-In is still loading or blocked by an ad blocker. Wait 2 seconds and try again.');
     return;
   }
-  gscLog('Requesting Google OAuth token (Search Console + GA4 Analytics)...');
+  gscLog('Opening Google Sign-In (Search Console + GA4 read-only)...');
   gscTokenClient = window.google.accounts.oauth2.initTokenClient({
     client_id: clientId,
-    scope: 'https://www.googleapis.com/auth/webmasters.readonly https://www.googleapis.com/auth/analytics.readonly',
+    scope: 'https://www.googleapis.com/auth/webmasters.readonly https://www.googleapis.com/auth/analytics.readonly https://www.googleapis.com/auth/userinfo.email',
     callback: async (resp) => {
       if (resp.error) {
         gscLog(`OAuth error: ${resp.error}`);
-        alert('Google OAuth failed: ' + resp.error);
+        alert('Google Sign-In failed: ' + resp.error);
         return;
       }
       gscAccessToken = resp.access_token;
-      gscLog('Authenticated with Google (Search Console + GA4)!');
+      gscLog('Authenticated with Google! Loading your properties...');
       await window.loadGscSitesFromToken();
     }
   });
-  gscTokenClient.requestAccessToken({ prompt: 'consent' });
+  gscTokenClient.requestAccessToken({ prompt: 'select_account' });
+};
+
+window.disconnectGscOAuth = function () {
+  const tok = gscAccessToken;
+  gscAccessToken = '';
+  if (tok && window.google?.accounts?.oauth2?.revoke) {
+    try { window.google.accounts.oauth2.revoke(tok, () => {}); } catch (_) {}
+  }
+  const badge = document.getElementById('gsc-user-badge');
+  if (badge) badge.textContent = 'Status: Not signed in';
+  document.getElementById('gsc-signout-btn')?.classList.add('hidden');
+  document.getElementById('gsc-site-select').innerHTML = '<option value="">(Sign in with Google first)</option>';
+  document.getElementById('ga4-property-select').innerHTML = '<option value="">(Sign in with Google first)</option>';
+  gscLog('Signed out of Google Search Console & GA4.');
 };
 
 window.loadGscSitesFromToken = async function () {
   const token = getActiveGscToken();
   if (!token) {
-    alert('Sign in with Google or paste an Access Token first.');
+    alert('Click "Sign in with Google" or paste an Access Token first.');
     return;
   }
   gscLog('Fetching verified GSC & GA4 properties...');
   try {
-    const [gscResp, ga4Resp] = await Promise.all([
+    const [gscResp, ga4Resp, userResp] = await Promise.all([
       fetch('https://www.googleapis.com/webmasters/v3/sites', {
         headers: { Authorization: `Bearer ${token}` }
       }),
       fetch('https://analyticsadmin.googleapis.com/v1beta/accountSummaries?pageSize=200', {
         headers: { Authorization: `Bearer ${token}` }
+      }).catch(() => null),
+      fetch('https://www.googleapis.com/oauth2/v3/userinfo', {
+        headers: { Authorization: `Bearer ${token}` }
       }).catch(() => null)
     ]);
+
+    if (userResp && userResp.ok) {
+      const u = await userResp.json();
+      const badge = document.getElementById('gsc-user-badge');
+      if (badge && u.email) badge.textContent = `Status: Signed in as ${u.email}`;
+      document.getElementById('gsc-signout-btn')?.classList.remove('hidden');
+    }
 
     const data = await gscResp.json();
     if (!gscResp.ok) {

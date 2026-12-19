@@ -329,42 +329,50 @@
       <span class="win-title">SEOmancer // Search Console &amp; GA4 Analytics Hub</span>
     </div>
     <div class="win-body">
-      <div class="detail-box" style="margin-bottom:12px;font-size:12px;">
-        <strong>Connect Google Search Console + Google Analytics 4 (100% Browser-Side OAuth):</strong>
-        Enable <em>Google Search Console API</em>, <em>Google Analytics Data API</em>, and <em>Google Analytics Admin API</em> in Google Cloud Console, add <code id="gsc-origin-hint">https://seomancer.vercel.app</code> as an Authorized JS Origin, paste your Client ID below, and sign in.
+      <div class="detail-box" style="margin-bottom:12px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;">
+        <div>
+          <strong style="font-size:14px;">Connect Your Google Search Console &amp; Analytics (GA4)</strong>
+          <div style="font-size:12px;margin-top:3px;">
+            Sign in with your Google email to view traffic trends, Low-CTR quick wins, striking-distance keywords, and decay analysis directly in your browser. Zero data is stored on any server (<a href="/privacy" target="_blank" style="color:#000;">Privacy Policy</a>).
+          </div>
+          <div id="gsc-user-badge" style="font-size:12px;font-weight:700;margin-top:6px;">Status: Not signed in</div>
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+          <button class="btn btn-primary" id="gsc-signin-btn" onclick="connectGscOAuth()">Sign in with Google</button>
+          <button class="btn hidden" id="gsc-signout-btn" onclick="disconnectGscOAuth()">Sign Out</button>
+          <button class="btn" onclick="loadDemoAnalytics()">Load Demo Data</button>
+        </div>
       </div>
 
-      <div class="form-grid" style="grid-template-columns:1fr auto;">
-        <div>
-          <label class="field-label" for="gsc-client-id">Google OAuth Client ID</label>
-          <input id="gsc-client-id" class="input" placeholder="1234567890-xxxxx.apps.googleusercontent.com" />
+      <details style="margin-bottom:12px;border:1px dashed #000;padding:8px 10px;font-size:12px;">
+        <summary style="cursor:pointer;font-weight:700;">Advanced: Custom OAuth Client ID or Manual Access Token</summary>
+        <div class="form-grid" style="grid-template-columns:1fr 1fr auto;margin-top:8px;">
+          <div>
+            <label class="field-label" for="gsc-client-id">OAuth Client ID (Pre-configured)</label>
+            <input id="gsc-client-id" class="input" placeholder="Default SEOmancer Client ID active" />
+          </div>
+          <div>
+            <label class="field-label" for="gsc-access-token">Manual Access Token (Optional)</label>
+            <input id="gsc-access-token" class="input" type="password" placeholder="ya29.a0..." />
+          </div>
+          <div style="display:flex;align-items:flex-end;">
+            <button class="btn btn-sm" onclick="loadGscSitesFromToken()">Load Properties</button>
+          </div>
         </div>
-        <div style="display:flex;align-items:flex-end;">
-          <button class="btn btn-primary" onclick="connectGscOAuth()">Connect Google (GSC + GA4)</button>
-        </div>
-      </div>
-
-      <div class="form-grid" style="grid-template-columns:1fr auto;margin-top:8px;">
-        <div>
-          <label class="field-label" for="gsc-access-token">Or Paste OAuth Access Token (Optional)</label>
-          <input id="gsc-access-token" class="input" type="password" placeholder="ya29.a0..." />
-        </div>
-        <div style="display:flex;align-items:flex-end;">
-          <button class="btn" onclick="loadGscSitesFromToken()">Load Properties</button>
-        </div>
-      </div>
+        <div style="margin-top:6px;">JS Origin: <code id="gsc-origin-hint">https://seomancer.vercel.app</code></div>
+      </details>
 
       <div class="form-grid" style="grid-template-columns:1fr 1fr 160px;margin-top:10px;">
         <div>
           <label class="field-label" for="gsc-site-select">Verified GSC Property</label>
           <select id="gsc-site-select" class="select">
-            <option value="">(Connect first to list GSC sites)</option>
+            <option value="">(Sign in with Google first)</option>
           </select>
         </div>
         <div>
           <label class="field-label" for="ga4-property-select">GA4 Property (Optional)</label>
           <select id="ga4-property-select" class="select">
-            <option value="">(Connect first to list GA4 properties)</option>
+            <option value="">(Sign in with Google first)</option>
           </select>
         </div>
         <div>
@@ -380,15 +388,19 @@
       <div class="actions-row" style="margin-top:10px;">
         <button class="btn btn-primary" onclick="pullGscApiData()">Fetch &amp; Analyze Live Data</button>
         <button class="btn" onclick="inspectFlaggedUrlsGsc()">Inspect Top 15 Flagged URLs</button>
-        <button class="btn" onclick="loadDemoAnalytics()">Load Demo GSC + GA4</button>
         <button class="btn" onclick="toggleGscModal(false)">Back</button>
       </div>
-      <div id="gsc-api-log" class="log-terminal" style="height:100px;margin-top:12px;">&gt; Ready to connect Google Search Console &amp; GA4.</div>
+      <div id="gsc-api-log" class="log-terminal" style="height:100px;margin-top:12px;">&gt; Click "Sign in with Google" to connect your Search Console &amp; GA4.</div>
 
       <div id="gsc-dashboard-root" style="margin-top:16px;"></div>
     </div>
   </section>
 </main>
+
+<footer style="text-align:center;font-size:11px;padding:12px;">
+  <span>SEOmancer // 100% Browser-Side SEO Auditor</span> &middot;
+  <a href="/privacy" style="color:#000;font-weight:700;">Privacy Policy</a>
+</footer>
 
 <script src="https://accounts.google.com/gsi/client" async defer></script>
 <script src="vendor/exceljs.min.js"></script>
