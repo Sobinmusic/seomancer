@@ -23,6 +23,9 @@ let currentMode = 'single';
 let gscData = null;
 
 const HISTORY_KEY = 'seomancer_history_v1';
+const GSC_CLIENT_KEY = 'seomancer_gsc_client_id';
+let gscAccessToken = '';
+let gscTokenClient = null;
 
 const ORACLE_FRAMES = [
   "   . * .\n  (  O  )\n   ` * '",
@@ -43,6 +46,11 @@ window.addEventListener('DOMContentLoaded', async () => {
   document.getElementById('cors-mode').addEventListener('change', (e) => {
     document.getElementById('custom-proxy').classList.toggle('hidden', e.target.value !== 'custom');
   });
+  const savedClientId = localStorage.getItem(GSC_CLIENT_KEY) || '';
+  const cidInput = document.getElementById('gsc-client-id');
+  if (cidInput && savedClientId) cidInput.value = savedClientId;
+  const originEl = document.getElementById('gsc-origin-hint');
+  if (originEl && location.origin && location.origin !== 'null') originEl.textContent = location.origin;
   try {
     await init();
     wasmReady = true;
@@ -88,9 +96,18 @@ window.toggleSound = function () {
 // ================= NAVIGATION =================
 window.showView = function (name) {
   beep(520, 0.04);
-  ['home', 'loading', 'results', 'history', 'compare'].forEach((v) => {
-    document.getElementById('view-' + v).classList.toggle('hidden', v !== name);
+  ['home', 'loading', 'results', 'history', 'compare', 'gsc'].forEach((v) => {
+    const el = document.getElementById('view-' + v);
+    if (el) el.classList.toggle('hidden', v !== name);
   });
+};
+
+window.toggleGscModal = function (open) {
+  if (open) {
+    window.showView('gsc');
+  } else {
+    window.showView(currentReport ? 'results' : 'home');
+  }
 };
 
 window.setMode = function (mode) {
@@ -1408,12 +1425,263 @@ function applyGscToReport(report, gsc) {
       matched++;
     }
   }
-  if (gsc.gsc404Urls.length) {
+  if (gsc.gsc404Urls && gsc.gsc404Urls.length) {
     report.gsc_404_urls = gsc.gsc404Urls;
+  }
+  if (gsc.queries && gsc.queries.length) {
+    report.gsc_queries = gsc.queries;
+  }
+  if (gsc.inspections && gsc.inspections.length) {
+    report.gsc_inspections = gsc.inspections;
   }
   report.gsc_merged = true;
   return matched;
 }
+
+function gscLog(msg) {
+  const el = document.getElementById('gsc-api-log');
+  if (!el) return;
+  el.innerHTML += `<div>&gt; ${esc(msg)}</div>`;
+  el.scrollTop = el.scrollHeight;
+}
+
+function getActiveGscToken() {
+  const manual = (document.getElementById('gsc-access-token')?.value || '').trim();
+  return manual || gscAccessToken;
+}
+
+window.connectGscOAuth = function () {
+  const clientId = (document.getElementById('gsc-client-id')?.value || '').trim();
+  if (!clientId) {
+    alert('Enter your Google OAuth Client ID first (or paste an Access Token below).');
+    return;
+  }
+  localStorage.setItem(GSC_CLIENT_KEY, clientId);
+  if (!window.google || !window.google.accounts || !window.google.accounts.oauth2) {
+    alert('Google Identity Services script is still loading or blocked. Wait 2 seconds and try again, or paste an Access Token.');
+    return;
+  }
+  gscLog('Requesting Google OAuth token (webmasters.readonly)...');
+  gscTokenClient = window.google.accounts.oauth2.initTokenClient({
+    client_id: clientId,
+    scope: 'https://www.googleapis.com/auth/webmasters.readonly',
+    callback: async (resp) => {
+      if (resp.error) {
+        gscLog(`OAuth error: ${resp.error}`);
+        alert('Google OAuth failed: ' + resp.error);
+        return;
+      }
+      gscAccessToken = resp.access_token;
+      gscLog('Authenticated with Google Search Console!');
+      await window.loadGscSitesFromToken();
+    }
+  });
+  gscTokenClient.requestAccessToken({ prompt: 'consent' });
+};
+
+window.loadGscSitesFromToken = async function () {
+  const token = getActiveGscToken();
+  if (!token) {
+    alert('Sign in with Google or paste an Access Token first.');
+    return;
+  }
+  gscLog('Fetching verified GSC properties...');
+  try {
+    const resp = await fetch('https://www.googleapis.com/webmasters/v3/sites', {
+      headers: { Authorization: `Bearer ${token}` }
+    });
+    const data = await resp.json();
+    if (!resp.ok) {
+      throw new Error(data.error?.message || `HTTP ${resp.status}`);
+    }
+    const entries = data.siteEntry || [];
+    const sel = document.getElementById('gsc-site-select');
+    if (!entries.length) {
+      sel.innerHTML = '<option value="">No verified GSC properties found on this account</option>';
+      gscLog('Connected, but 0 verified properties returned.');
+      return;
+    }
+    const targetUrl = currentReport?.url || document.getElementById('input-url')?.value || '';
+    let targetHost = '';
+    try { targetHost = canonicalHost(new URL(normalizeUrl(targetUrl) || '').hostname); } catch (_) {}
+
+    let matchIdx = 0;
+    sel.innerHTML = entries.map((s, idx) => {
+      const siteUrl = s.siteUrl || '';
+      if (targetHost && siteUrl.toLowerCase().includes(targetHost)) matchIdx = idx;
+      return `<option value="${esc(siteUrl)}">${esc(siteUrl)} (${esc(s.permissionLevel || '')})</option>`;
+    }).join('');
+    sel.selectedIndex = matchIdx;
+    gscLog(`Loaded ${entries.length} verified GSC property(s). Selected: ${entries[matchIdx].siteUrl}`);
+  } catch (err) {
+    gscLog(`Failed to load properties: ${err.message}`);
+    alert('GSC API error: ' + err.message);
+  }
+};
+
+function formatDateYMD(d) {
+  return d.toISOString().slice(0, 10);
+}
+
+window.pullGscApiData = async function () {
+  const token = getActiveGscToken();
+  const siteUrl = document.getElementById('gsc-site-select')?.value;
+  const days = parseInt(document.getElementById('gsc-days')?.value || '28', 10) || 28;
+  if (!token) {
+    alert('Connect Google Search Console or paste an Access Token first.');
+    return;
+  }
+  if (!siteUrl) {
+    alert('Load and select a verified GSC property first.');
+    return;
+  }
+
+  const end = new Date();
+  end.setDate(end.getDate() - 2); // GSC data has ~2 day lag
+  const start = new Date(end);
+  start.setDate(start.getDate() - days);
+  const startDate = formatDateYMD(start);
+  const endDate = formatDateYMD(end);
+
+  gscLog(`Querying Search Analytics (${startDate} to ${endDate}) for ${siteUrl}...`);
+  const endpoint = `https://www.googleapis.com/webmasters/v3/sites/${encodeURIComponent(siteUrl)}/searchAnalytics/query`;
+
+  try {
+    const [pagesResp, queriesResp] = await Promise.all([
+      fetch(endpoint, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ startDate, endDate, dimensions: ['page'], rowLimit: 5000 })
+      }),
+      fetch(endpoint, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ startDate, endDate, dimensions: ['page', 'query'], rowLimit: 2500 })
+      })
+    ]);
+
+    const pagesJson = await pagesResp.json();
+    const queriesJson = await queriesResp.json();
+    if (!pagesResp.ok) throw new Error(pagesJson.error?.message || `HTTP ${pagesResp.status}`);
+
+    const metricsByKey = new Map();
+    for (const row of pagesJson.rows || []) {
+      const pageUrl = row.keys?.[0];
+      if (!pageUrl) continue;
+      metricsByKey.set(dedupKey(pageUrl), {
+        url: pageUrl,
+        clicks: row.clicks || 0,
+        impressions: row.impressions || 0,
+        ctr: `${((row.ctr || 0) * 100).toFixed(2)}%`,
+        position: Number((row.position || 0).toFixed(1))
+      });
+    }
+
+    const queries = (queriesJson.rows || []).map((row) => ({
+      page: row.keys?.[0] || '',
+      query: row.keys?.[1] || '',
+      clicks: row.clicks || 0,
+      impressions: row.impressions || 0,
+      ctr: `${((row.ctr || 0) * 100).toFixed(2)}%`,
+      ctr_num: (row.ctr || 0) * 100,
+      position: Number((row.position || 0).toFixed(1))
+    }));
+
+    gscData = {
+      metricsByKey,
+      gsc404Urls: gscData?.gsc404Urls || [],
+      queries,
+      inspections: gscData?.inspections || [],
+      rowCount: metricsByKey.size
+    };
+
+    const statusEl = document.getElementById('gsc-status-home');
+    if (statusEl) statusEl.textContent = `GSC API: ${metricsByKey.size} pages, ${queries.length} queries`;
+
+    if (currentReport) {
+      const matched = applyGscToReport(currentReport, gscData);
+      renderPagesAndKeywords();
+      beep(780, 0.09);
+      gscLog(`Merged ${metricsByKey.size} GSC pages (${matched} matched crawled pages) & ${queries.length} Page+Query rows!`);
+    } else {
+      gscLog(`Fetched ${metricsByKey.size} pages & ${queries.length} queries. Run Cast Audit to auto-merge!`);
+    }
+  } catch (err) {
+    gscLog(`Search Analytics error: ${err.message}`);
+    alert('GSC Search Analytics failed: ' + err.message);
+  }
+};
+
+window.inspectFlaggedUrlsGsc = async function () {
+  const token = getActiveGscToken();
+  const siteUrl = document.getElementById('gsc-site-select')?.value;
+  if (!token || !siteUrl) {
+    alert('Connect GSC and select a property first.');
+    return;
+  }
+  if (!currentReport || !currentReport.pages?.length) {
+    alert('Run or load an audit first so SEOmancer knows which URLs to inspect.');
+    return;
+  }
+
+  // Pick up to 15 high-priority URLs (errors, noindex, orphans, or top pages)
+  const candidates = [];
+  const seen = new Set();
+  const addCand = (u) => {
+    if (u && !seen.has(u) && candidates.length < 15) {
+      seen.add(u);
+      candidates.push(u);
+    }
+  };
+  for (const s of currentReport.sitemap_audit || []) addCand(s.url);
+  for (const p of currentReport.pages) {
+    if (p.status !== 200 || !p.indexable || p.redirected) addCand(p.url);
+  }
+  for (const p of currentReport.pages) addCand(p.url);
+
+  gscLog(`Inspecting ${candidates.length} URL(s) via GSC URL Inspection API...`);
+  const inspections = [];
+  for (const inspectionUrl of candidates) {
+    try {
+      const resp = await fetch('https://searchconsole.googleapis.com/v1/urlInspection/index:inspect', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ inspectionUrl, siteUrl, languageCode: 'en-US' })
+      });
+      const data = await resp.json();
+      if (!resp.ok) {
+        inspections.push({
+          url: inspectionUrl,
+          verdict: 'ERROR',
+          coverageState: data.error?.message || `HTTP ${resp.status}`,
+          indexingState: '',
+          lastCrawlTime: '',
+          googleCanonical: '',
+          userCanonical: ''
+        });
+        continue;
+      }
+      const idx = data.inspectionResult?.indexStatusResult || {};
+      inspections.push({
+        url: inspectionUrl,
+        verdict: idx.verdict || '',
+        coverageState: idx.coverageState || '',
+        indexingState: idx.indexingState || '',
+        lastCrawlTime: idx.lastCrawlTime || '',
+        googleCanonical: idx.googleCanonical || '',
+        userCanonical: idx.userCanonical || ''
+      });
+    } catch (e) {
+      inspections.push({ url: inspectionUrl, verdict: 'ERROR', coverageState: e.message, indexingState: '', lastCrawlTime: '', googleCanonical: '', userCanonical: '' });
+    }
+  }
+
+  gscData = gscData || { metricsByKey: new Map(), gsc404Urls: [], queries: [], rowCount: 0 };
+  gscData.inspections = inspections;
+  applyGscToReport(currentReport, gscData);
+  beep(800, 0.08);
+  gscLog(`URL Inspection complete (${inspections.length} URLs). Export XLSX to view 'GSC Index Inspection' sheet!`);
+};
 
 window.handleGscUpload = async function (event) {
   const file = event.target.files && event.target.files[0];

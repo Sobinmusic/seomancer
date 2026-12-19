@@ -603,7 +603,58 @@ export async function buildWorkbook(report, ExcelJS) {
     new Set([0])
   );
 
-  // 19. Summary & Checks
+  // 19. GSC Queries (when GSC API data is loaded)
+  if (Array.isArray(report.gsc_queries) && report.gsc_queries.length) {
+    addStyledSheet(
+      wb,
+      'GSC Queries',
+      [
+        { header: 'Page URL', width: 52 },
+        { header: 'Search Query', width: 38 },
+        { header: 'Clicks', width: 12 },
+        { header: 'Impressions', width: 14 },
+        { header: 'CTR', width: 12 },
+        { header: 'Position', width: 12 },
+        { header: 'Opportunity Flag', width: 32 }
+      ],
+      report.gsc_queries.map((q) => {
+        const flags = [];
+        if (q.impressions >= 100 && q.ctr_num < 2.0) flags.push('Low CTR (<2%) + High Impr');
+        if (q.position >= 5 && q.position <= 20) flags.push('Striking Distance (Pos 5-20)');
+        return [q.page, q.query, q.clicks, q.impressions, q.ctr, q.position, flags.join(' | ') || 'OK'];
+      }),
+      new Set([0])
+    );
+  }
+
+  // 20. GSC Index Inspection (when URL Inspection API is run)
+  if (Array.isArray(report.gsc_inspections) && report.gsc_inspections.length) {
+    addStyledSheet(
+      wb,
+      'GSC Index Inspection',
+      [
+        { header: 'Page URL', width: 52 },
+        { header: 'Verdict', width: 14 },
+        { header: 'Coverage State', width: 34 },
+        { header: 'Indexing State', width: 26 },
+        { header: 'Last Crawl Time', width: 24 },
+        { header: 'Google Canonical', width: 46 },
+        { header: 'User Canonical', width: 46 }
+      ],
+      report.gsc_inspections.map((ins) => [
+        ins.url,
+        ins.verdict,
+        ins.coverageState,
+        ins.indexingState,
+        ins.lastCrawlTime,
+        ins.googleCanonical,
+        ins.userCanonical
+      ]),
+      new Set([0, 5, 6])
+    );
+  }
+
+  // 21. Summary & Checks
   const summaryRows = [
     ['Website / Business', report.site_name || report.url || '', '', '', ''],
     ['Target URL', report.url || '', '', '', ''],
